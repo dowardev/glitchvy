@@ -73,14 +73,23 @@ env:
 jobs:
   # ============================================================
   # Gate de tag semver: GitHub Actions no tiene regex en if,
-  # se evalúa en bash. Salida `release: 'true'` solo para
-  # tags semver válidas (vX.Y.Z con prerelease opcional).
+  # se evalúa en bash.
+  #
+  # Dos salidas:
+  #   release: 'true' para cualquier tag semver válida
+  #            (vX.Y.Z con prerelease opcional). Es el filtro de
+  #            los jobs de validación y del deploy.
+  #   stable:  'true' solo para un tag sin prerelease (vX.Y.Z).
+  #            Es el filtro de la publicación en npm: un tag
+  #            `-dryrun.N` o `-rc.N` ejercita el pipeline pero no
+  #            debe tocar el registry.
   # ============================================================
   release_gate:
     name: release_gate
     runs-on: ubuntu-latest
     outputs:
       release: ${{ steps.check.outputs.release }}
+      stable: ${{ steps.check.outputs.stable }}
     steps:
       - id: check
         env:
@@ -88,8 +97,14 @@ jobs:
         run: |
           if [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta|rc|dryrun)\.[0-9]+)?$ ]]; then
             echo "release=true" >> "$GITHUB_OUTPUT"
+            if [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              echo "stable=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "stable=false" >> "$GITHUB_OUTPUT"
+            fi
           else
             echo "release=false" >> "$GITHUB_OUTPUT"
+            echo "stable=false" >> "$GITHUB_OUTPUT"
           fi
 
   # ============================================================
@@ -332,7 +347,7 @@ jobs:
     name: publish:npm
     runs-on: ubuntu-latest
     needs: [release_gate, build]
-    if: startsWith(github.ref, 'refs/tags/') && needs.release_gate.outputs.release == 'true'
+    if: startsWith(github.ref, 'refs/tags/') && needs.release_gate.outputs.stable == 'true'
     permissions:
       contents: read
       id-token: write
@@ -504,7 +519,8 @@ Workflow `release.yml`:
 - `if:` conditions para gating:
   - `github.event_name == 'pull_request' || needs.release_gate.outputs.release == 'true'` para lint/test/build en PR y tags (stack pnpm).
   - `github.event_name == 'pull_request' || (startsWith(github.ref, 'refs/tags/v') && needs.release_gate.outputs.release == 'true')` para lint/test en PR y tags (stacks Laravel).
-  - `startsWith(github.ref, 'refs/tags/v') && needs.release_gate.outputs.release == 'true'` para build/deploy/publish solo en tags de release.
+  - `needs.release_gate.outputs.release == 'true'` para build/deploy solo en tags de release.
+  - `startsWith(github.ref, 'refs/tags/') && needs.release_gate.outputs.stable == 'true'` para `publish_npm`: solo un tag `vX.Y.Z` publica. Un tag `-dryrun.N` o `-rc.N` ejercita el pipeline pero no toca el registry.
   - `github.event_name == 'workflow_dispatch'` para rollback.
   - `always() && (needs.release_gate.outputs.release == 'true' || github.event_name == 'workflow_dispatch')` para `ssh_preflight`.
 - Comentarios `#` solo para justificar decisiones no obvias (ej.: por qué `build` antes que `test`, por qué setup SSH manual en vez de `webfactory/ssh-agent`, por qué clonado de repo hermano `sso`).
