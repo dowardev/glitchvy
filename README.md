@@ -134,3 +134,5 @@ Source maps · Performance monitoring · Session replay · Alerting (per-project
 GNU Affero General Public License v3.0 (`AGPL-3.0-only`). See [LICENSE](./LICENSE).
 
 Copyright (C) 2026 DowarDev. SPDX-License-Identifier: AGPL-3.0-only.
+
+[![Built with Gentle-AI](https://raw.githubusercontent.com/Gentleman-Programming/gentle-ai/main/docs/assets/brand/built-with-gentle-ai.png)](https://github.com/Gentleman-Programming/gentle-ai)
