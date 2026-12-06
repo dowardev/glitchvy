@@ -31,6 +31,13 @@ const TOKEN_CREDENTIAL_MARK_REGEX = /[0-9\-._~+/=]/;
 /** Sentence punctuation trailing the run is not part of the credential. */
 const TRAILING_PUNCTUATION_REGEX = /[.,;:!?]+$/;
 /**
+ * A credential header name followed by a colon right before the keyword:
+ * `Authorization: Bearer abc`. The label is what makes the run a header
+ * value instead of a word of the sentence.
+ */
+const HEADER_LABEL_REGEX =
+  /(?:^|[\s;,(])(authorization|proxy-authorization|cookie|set-cookie|x-api-key|x-csrf-token|access-token|api-key|token)\s*:\s*$/i;
+/**
  * A purely alphabetic run is only treated as a credential when it is this
  * long: prose words that follow "bearer" ("was", "authentication") must stay
  * readable, and real opaque tokens are never this short.
@@ -50,9 +57,11 @@ function isCredentialShaped(run: string): boolean {
 }
 
 /**
- * Mask credential-shaped `Bearer <token>` runs. A string that is exactly a
- * header value (`Bearer abc`) is always redacted; anywhere else the run must
- * look like a token, so ordinary prose is left alone.
+ * Mask credential-shaped `Bearer <token>` runs. A run is redacted when it
+ * looks like a token, when the string is exactly a header value
+ * (`Bearer abc`), or when a credential header label precedes it
+ * (`Authorization: Bearer abc`). Ordinary prose such as
+ * `the bearer was a friend` is left alone.
  */
 function maskBearer(value: string): string {
   if (!BEARER_PRESENT_REGEX.test(value)) return value;
@@ -71,7 +80,21 @@ function maskBearer(value: string): string {
       const isHeaderValue =
         whole.slice(0, offset).trim() === '' &&
         whole.slice(offset + match.length).trim() === '';
-      if (isHeaderValue || isCredentialShaped(run)) return `${keyword}${gap}${MASK}`;
+      // Header form: a credential header label (`Authorization:`) right
+      // before the keyword, so the run is a header value, not a word.
+      const hasHeaderLabel = HEADER_LABEL_REGEX.test(whole.slice(0, offset));
+      // Quoted form: the run sits between quotes (`"Bearer abc"`), which
+      // marks a pasted value rather than a word of the sentence.
+      const before = whole.slice(0, offset).trimEnd();
+      const after = whole.slice(offset + match.length).trimStart();
+      const isQuoted =
+        before.length > 0 &&
+        after.length > 0 &&
+        /["'`]/.test(before[before.length - 1]!) &&
+        before[before.length - 1] === after[0];
+      if (isHeaderValue || hasHeaderLabel || isQuoted || isCredentialShaped(run)) {
+        return `${keyword}${gap}${MASK}`;
+      }
       return match;
     },
   );
@@ -156,6 +179,13 @@ function walk(value: unknown, ctx: ScrubContext, insideContext: boolean): unknow
     }
     if (nowInside && ctx.contextualRedactKeys.has(kLower)) {
       out[k] = MASK;
+      continue;
+    }
+    // A header bag can be nested anywhere in the tree (`data.headers`,
+    // `data.request.headers`, …): the credential headers are redacted by
+    // key, whatever the depth.
+    if (kLower === 'headers' && isPlainObject(v)) {
+      out[k] = walk(scrubHeaderBag(v), ctx, nowInside);
       continue;
     }
     out[k] = walk(v, ctx, nowInside);

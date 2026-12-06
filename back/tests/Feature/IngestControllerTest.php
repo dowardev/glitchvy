@@ -197,6 +197,36 @@ class IngestControllerTest extends \Tests\TestCase
         $this->assertStringNotContainsString('hunter2', (string) $stored);
     }
 
+    public function test_deeply_nested_free_form_columns_keep_their_shape(): void
+    {
+        [$project, $plainKey] = $this->createProjectWithKey();
+
+        $deep = 'leaf';
+        for ($i = 0; $i < 40; $i++) {
+            $deep = ['n' => $deep];
+        }
+
+        $response = $this->withHeaders([
+            'Authorization' => 'Bearer '.$plainKey,
+        ])->postJson('/api/glitchvy/errors', [
+            'environment' => 'production',
+            'error_name' => 'TestError',
+            'error_message' => 'Test message',
+            'data' => ['deep' => $deep],
+        ]);
+
+        $response->assertStatus(201);
+
+        $report = ErrorReport::where('project_id', $project->id)->firstOrFail();
+        $stored = $report->data['deep'];
+        // The subtree is masked, but the column keeps the shape the client
+        // sent: an object stays an object, it does not become a string.
+        $this->assertIsArray($stored);
+        $this->assertArrayHasKey('n', $stored);
+        $this->assertIsArray($stored['n']);
+        $this->assertStringNotContainsString('leaf', (string) json_encode($stored));
+    }
+
     /**
      * Create a project with an API key and return both.
      */

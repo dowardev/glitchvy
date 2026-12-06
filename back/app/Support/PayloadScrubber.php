@@ -51,10 +51,10 @@ class PayloadScrubber
 
     private const BEARER_REGEX = '/(Bearer)(\s+)([^\s"\'`]+)/i';
 
-    private const BEARER_PRESENT_REGEX = '/bearer\s/i';
+    /** A credential header label right before the keyword: `Authorization: Bearer abc`. */
+    private const BEARER_HEADER_LABEL_REGEX = '/(?:^|[\s;,(])(authorization|proxy-authorization|cookie|set-cookie|x-api-key|x-csrf-token|access-token|api-key|token)\s*:\s*$/i';
 
-    /** The string is exactly a header value: `Bearer <run>`. */
-    private const BEARER_HEADER_VALUE_REGEX = '/^\s*Bearer\s+[^\s"\'`]+\s*$/i';
+    private const BEARER_PRESENT_REGEX = '/bearer\s/i';
 
     private const TOKEN_RUN_REGEX = '/^[A-Za-z0-9\-._~+\/]+=*$/';
 
@@ -87,7 +87,9 @@ class PayloadScrubber
         }
 
         if ($depth >= self::MAX_DEPTH) {
-            return self::MASK;
+            // Too deep to walk: mask the leaves but keep the shape, so the
+            // stored column stays the type the client sent.
+            return self::maskLeaves($value);
         }
 
         if (array_is_list($value)) {
@@ -121,9 +123,26 @@ class PayloadScrubber
     }
 
     /**
-     * Mask credential-shaped `Bearer <token>` runs. A string that is exactly
-     * a header value is always redacted; anywhere else the run must look like
-     * a token, so ordinary prose is left alone.
+     * Mask every leaf of a too-deep subtree, keeping the shape (a list stays
+     * a list, an object stays an object).
+     */
+    private static function maskLeaves(array $value): array
+    {
+        $out = [];
+        foreach ($value as $key => $item) {
+            $out[$key] = is_array($item) ? [] : self::MASK;
+        }
+
+        return $out;
+    }
+
+    /**
+     * Mask credential-shaped `Bearer <token>` runs. A run is redacted when it
+     * looks like a token, when the string is exactly a header value
+     * (`Bearer abc`), when a credential header label precedes it
+     * (`Authorization: Bearer abc`), or when the run is quoted
+     * (`"Bearer abc"`). Ordinary prose such as `the bearer was a friend` is
+     * left alone.
      */
     private static function maskBearer(string $value): string
     {
@@ -131,21 +150,56 @@ class PayloadScrubber
             return $value;
         }
 
-        if (preg_match(self::BEARER_HEADER_VALUE_REGEX, $value)) {
-            return (string) preg_replace_callback(
-                self::BEARER_REGEX,
-                fn (array $m): string => $m[1].$m[2].self::MASK,
-                $value,
-            );
+        $matches = [];
+        preg_match_all(
+            self::BEARER_REGEX,
+            $value,
+            $matches,
+            PREG_OFFSET_CAPTURE | PREG_SET_ORDER,
+        );
+
+        $out = '';
+        $cursor = 0;
+        foreach ($matches as $m) {
+            [$full, $offset] = $m[0];
+            $keyword = $m[1][0];
+            $gap = $m[2][0];
+            $run = $m[3][0];
+
+            $before = substr($value, 0, $offset);
+            $after = substr($value, $offset + strlen($full));
+
+            $isHeaderValue = trim($before) === '' && trim($after) === '';
+            $hasHeaderLabel = (bool) preg_match(self::BEARER_HEADER_LABEL_REGEX, $before);
+            $isQuoted = self::isQuotedRun($before, $after);
+
+            if (! $isHeaderValue && ! $hasHeaderLabel && ! $isQuoted && ! self::isCredentialShaped($run)) {
+                continue;
+            }
+
+            $out .= substr($value, $cursor, $offset - $cursor);
+            $out .= $keyword.$gap.self::MASK;
+            $cursor = $offset + strlen($full);
         }
 
-        return (string) preg_replace_callback(
-            self::BEARER_REGEX,
-            fn (array $m): string => self::isCredentialShaped($m[3])
-                ? $m[1].$m[2].self::MASK
-                : $m[0],
-            $value,
-        );
+        return $out.substr($value, $cursor);
+    }
+
+    /**
+     * Whether the run sits between quotes (`"Bearer abc"`), which marks a
+     * pasted value rather than a word of the sentence.
+     */
+    private static function isQuotedRun(string $before, string $after): bool
+    {
+        $before = rtrim($before);
+        $after = ltrim($after);
+        if ($before === '' || $after === '') {
+            return false;
+        }
+        $last = substr($before, -1);
+        $first = substr($after, 0, 1);
+
+        return in_array($last, ['"', "'", '`'], true) && $last === $first;
     }
 
     private static function isCredentialShaped(string $run): bool

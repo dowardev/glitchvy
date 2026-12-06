@@ -111,6 +111,40 @@ describe('scrub', () => {
     expect(out.msg).toBe('header was "Bearer [REDACTED]" and failed');
   });
 
+  it('redacts a short token that follows a credential header label', () => {
+    const ctx = buildScrubContext();
+    expect(scrub({ msg: 'Authorization: Bearer abc' }, ctx)).toEqual({
+      msg: 'Authorization: Bearer [REDACTED]',
+    });
+    expect(scrub({ msg: 'Cookie: Bearer abc' }, ctx)).toEqual({
+      msg: 'Cookie: Bearer [REDACTED]',
+    });
+  });
+
+  it('redacts a quoted short token', () => {
+    const ctx = buildScrubContext();
+    expect(scrub({ msg: 'was "Bearer abc" here' }, ctx)).toEqual({
+      msg: 'was "Bearer [REDACTED]" here',
+    });
+  });
+
+  it('redacts the credential headers of a nested header bag', () => {
+    const ctx = buildScrubContext();
+    const out = scrub(
+      {
+        request: {
+          headers: { Authorization: 'Bearer abc', Cookie: 'session=abc', 'X-Custom': 'ok' },
+        },
+      },
+      ctx,
+    ) as { request: { headers: Record<string, string> } };
+    expect(out.request.headers).toEqual({
+      Authorization: '[REDACTED]',
+      Cookie: '[REDACTED]',
+      'X-Custom': 'ok',
+    });
+  });
+
   it('does not redact ordinary prose that follows the word "bearer"', () => {
     const ctx = buildScrubContext();
     expect(scrub({ msg: 'the bearer was a friend' }, ctx)).toEqual({

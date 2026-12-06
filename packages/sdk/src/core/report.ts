@@ -10,7 +10,7 @@
 
 import type { ErrorContext, ErrorLevel, InitConfig, ReportEvent } from '../types.js';
 import { readPlatform, readRoute, readUserAgent } from './env.js';
-import { scrub, scrubHeaderBag, buildScrubContext } from './scrub.js';
+import { scrub, buildScrubContext } from './scrub.js';
 import type { ScrubContext } from './scrub.js';
 import { toIngestPayload } from './ingest.js';
 import type { IngestPayload } from './ingest.js';
@@ -184,14 +184,11 @@ export function buildEvent(
   }
 
   if (event.context.data) {
+    // The scrubber walks the whole tree, so the credential headers of a
+    // `headers` bag are redacted wherever they sit (top level or nested).
+    // The SDK's own outbound headers are built in `sendOnce` and never
+    // pass through here.
     event.context.data = scrub(event.context.data, scrubCtx) as Record<string, unknown>;
-    // Headers the consumer put in `context.data.headers` carry credentials
-    // the generic key rules do not know about (`cookie`, `x-api-key`, …),
-    // so the header rules run on top of them. The SDK's own outbound headers
-    // are built in `sendOnce` and never pass through here.
-    if ('headers' in event.context.data) {
-      event.context.data.headers = scrubHeaderBag(event.context.data.headers);
-    }
   }
   if (event.context.tags) {
     event.context.tags = scrub(event.context.tags, scrubCtx) as Record<string, string>;
