@@ -275,8 +275,28 @@ function sleep(ms: number): Promise<void> {
 }
 
 /**
+ * Outcome of one delivery attempt sequence.
+ *
+ * - `sent` — the backend accepted the event.
+ * - `keep` — delivery failed for a reason that may pass (network, `5xx`,
+ *   `429`, an exhausted retry budget, the flush deadline); the event stays
+ *   queued.
+ * - `rejected` — the backend answered a `4xx` it will never accept; the event
+ *   is dropped instead of poisoning the offline queue forever.
+ */
+type SendOutcome = 'sent' | 'keep' | 'rejected';
+
+/**
+ * A `4xx` the backend will never accept (a `422` for a payload it rejects, a
+ * `400`, a `401`…), except the ones worth retrying (`408`, `425`, `429`).
+ */
+function isPermanentRejection(status: number): boolean {
+  return status >= 400 && status < 500 && !RETRYABLE_STATUS.has(status);
+}
+
+/**
  * Send an event, retrying with exponential backoff on retryable status codes
- * and network failures. Returns `true` when the event was accepted.
+ * and network failures. Returns the {@link SendOutcome}.
  *
  * When a `deadline` (absolute epoch ms) is given, no attempt starts after it
  * and no sleep outlives it.
@@ -287,15 +307,16 @@ async function attemptSend(
   maxRetries: number,
   baseMs: number,
   deadline?: number,
-): Promise<boolean> {
+): Promise<SendOutcome> {
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
-    if (deadline !== undefined && Date.now() >= deadline) return false;
+    if (deadline !== undefined && Date.now() >= deadline) return 'keep';
     try {
       const res = await sendOnce(event, config);
-      if (res.ok) return true;
-      if (!RETRYABLE_STATUS.has(res.status)) return false;
+      if (res.ok) return 'sent';
+      if (isPermanentRejection(res.status)) return 'rejected';
+      if (!RETRYABLE_STATUS.has(res.status)) return 'keep';
     } catch (_err) {
-      if (attempt >= maxRetries) return false;
+      if (attempt >= maxRetries) return 'keep';
     }
     if (attempt < maxRetries) {
       let delay = baseMs * Math.pow(2, attempt);
@@ -305,20 +326,22 @@ async function attemptSend(
       if (delay > 0) await sleep(delay);
     }
   }
-  return false;
+  return 'keep';
 }
 
 /**
  * Attempt to send an event. Retries with exponential backoff for retryable
  * status codes and network failures. On terminal failure, persists in the
- * offline queue.
+ * offline queue — unless the backend permanently rejected the event, which
+ * is dropped (`'dropped'`) so it cannot be re-queued forever.
  */
 export async function send(event: ReportEvent, config: InitConfig): Promise<SendResult> {
   const maxRetries = config.maxRetries ?? 3;
   const baseMs = config.retryBaseMs ?? 1000;
 
-  const delivered = await attemptSend(event, config, maxRetries, baseMs);
-  if (delivered) return 'sent';
+  const outcome = await attemptSend(event, config, maxRetries, baseMs);
+  if (outcome === 'sent') return 'sent';
+  if (outcome === 'rejected') return 'dropped';
   return persist(event, config);
 }
 
@@ -349,12 +372,12 @@ async function persist(event: ReportEvent, config: InitConfig): Promise<SendResu
  */
 export async function flushQueue(
   config: InitConfig,
-): Promise<{ sent: number; requeued: number }> {
+): Promise<{ sent: number; requeued: number; dropped: number }> {
   let events: ReportEvent[];
   try {
     events = await queue.peekAll();
   } catch {
-    return { sent: 0, requeued: 0 };
+    return { sent: 0, requeued: 0, dropped: 0 };
   }
 
   const maxRetries = config.maxRetries ?? 3;
@@ -363,6 +386,7 @@ export async function flushQueue(
 
   let sent = 0;
   let requeued = 0;
+  let dropped = 0;
 
   for (let i = 0; i < events.length; i++) {
     const event = events[i]!;
@@ -373,23 +397,26 @@ export async function flushQueue(
       break;
     }
 
-    const success = await attemptSend(event, config, maxRetries, baseMs, deadline);
-    if (!success) {
+    const outcome = await attemptSend(event, config, maxRetries, baseMs, deadline);
+    if (outcome === 'keep') {
       requeued++;
       continue;
     }
 
     try {
       await queue.remove(event.eventId);
-      sent++;
     } catch {
-      // Delivered but still stored: the next flush sends it again and the
-      // backend deduplicates on event_id.
+      // Still stored: the next flush sends it again and the backend
+      // deduplicates on event_id (or rejects it again, and it is dropped).
       requeued++;
+      continue;
     }
+
+    if (outcome === 'sent') sent++;
+    else dropped++;
   }
 
-  return { sent, requeued };
+  return { sent, requeued, dropped };
 }
 
 /** Build a {@link ScrubContext} from a config. */
