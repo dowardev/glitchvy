@@ -21,9 +21,61 @@ const MASK = '[REDACTED]';
  * (`+`, `/`, `=`) are covered. Quotes and backticks are excluded so a token
  * embedded in a quoted fragment does not swallow the surrounding punctuation.
  */
-const BEARER_REGEX = /(Bearer)(\s+)[^\s"'`]+/gi;
+const BEARER_REGEX = /(Bearer)(\s+)([^\s"'`]+)/gi;
 /** Case-insensitive presence check, matching the regex flags above. */
 const BEARER_PRESENT_REGEX = /bearer\s/i;
+/** Characters a credential run may be made of (RFC 6750 token / base64). */
+const TOKEN_RUN_REGEX = /^[A-Za-z0-9\-._~+/]+=*$/;
+/** A digit or a token-only symbol: prose words carry none of these. */
+const TOKEN_CREDENTIAL_MARK_REGEX = /[0-9\-._~+/=]/;
+/** Sentence punctuation trailing the run is not part of the credential. */
+const TRAILING_PUNCTUATION_REGEX = /[.,;:!?]+$/;
+/**
+ * A purely alphabetic run is only treated as a credential when it is this
+ * long: prose words that follow "bearer" ("was", "authentication") must stay
+ * readable, and real opaque tokens are never this short.
+ */
+const MIN_OPAQUE_TOKEN_LENGTH = 16;
+
+/**
+ * Whether the run that follows the `Bearer` keyword looks like a credential
+ * rather than the next word of a sentence.
+ */
+function isCredentialShaped(run: string): boolean {
+  const core = run.replace(TRAILING_PUNCTUATION_REGEX, '');
+  if (core.length === 0) return false;
+  if (!TOKEN_RUN_REGEX.test(core)) return false;
+  if (core.length >= MIN_OPAQUE_TOKEN_LENGTH) return true;
+  return TOKEN_CREDENTIAL_MARK_REGEX.test(core);
+}
+
+/**
+ * Mask credential-shaped `Bearer <token>` runs. A string that is exactly a
+ * header value (`Bearer abc`) is always redacted; anywhere else the run must
+ * look like a token, so ordinary prose is left alone.
+ */
+function maskBearer(value: string): string {
+  if (!BEARER_PRESENT_REGEX.test(value)) return value;
+  return value.replace(
+    BEARER_REGEX,
+    (
+      match: string,
+      keyword: string,
+      gap: string,
+      run: string,
+      offset: number,
+      whole: string,
+    ) => {
+      // Header-value form: the string is exactly `Bearer <run>` and nothing
+      // else, so an opaque token is redacted regardless of its shape.
+      const isHeaderValue =
+        whole.slice(0, offset).trim() === '' &&
+        whole.slice(offset + match.length).trim() === '';
+      if (isHeaderValue || isCredentialShaped(run)) return `${keyword}${gap}${MASK}`;
+      return match;
+    },
+  );
+}
 
 const DEFAULT_GLOBAL_REDACT_KEYS = new Set<string>([
   'password',
@@ -86,8 +138,7 @@ export function scrub(value: unknown, ctx: ScrubContext): unknown {
 function walk(value: unknown, ctx: ScrubContext, insideContext: boolean): unknown {
   if (value === null || value === undefined) return value;
   if (typeof value === 'string') {
-    if (!BEARER_PRESENT_REGEX.test(value)) return value;
-    return value.replace(BEARER_REGEX, `$1$2${MASK}`);
+    return maskBearer(value);
   }
   if (typeof value !== 'object') return value;
   if (Array.isArray(value)) {

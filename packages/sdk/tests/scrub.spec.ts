@@ -111,6 +111,34 @@ describe('scrub', () => {
     expect(out.msg).toBe('header was "Bearer [REDACTED]" and failed');
   });
 
+  it('does not redact ordinary prose that follows the word "bearer"', () => {
+    const ctx = buildScrubContext();
+    expect(scrub({ msg: 'the bearer was a friend' }, ctx)).toEqual({
+      msg: 'the bearer was a friend',
+    });
+    expect(scrub({ msg: 'Bearer authentication failed' }, ctx)).toEqual({
+      msg: 'Bearer authentication failed',
+    });
+    expect(scrub({ msg: 'the bearer of the news.' }, ctx)).toEqual({
+      msg: 'the bearer of the news.',
+    });
+  });
+
+  it('redacts a value that starts with "Bearer " even when the token is opaque', () => {
+    const ctx = buildScrubContext();
+    const out = scrub({ msg: 'Bearer abcdefgh' }, ctx) as Record<string, string>;
+    expect(out.msg).toBe('Bearer [REDACTED]');
+  });
+
+  it('redacts a long opaque token run that follows the keyword', () => {
+    const ctx = buildScrubContext();
+    const out = scrub(
+      { msg: 'token: Bearer abcdefghijklmnopqrst done' },
+      ctx,
+    ) as Record<string, string>;
+    expect(out.msg).toBe('token: Bearer [REDACTED] done');
+  });
+
   it('walks arrays element-wise', () => {
     const ctx = buildScrubContext();
     const out = scrub(

@@ -140,9 +140,9 @@ interface ScrubRules {
 
 By default, the following are always redacted (you don't need to configure them):
 
-- Headers: `cookie`, `authorization`, `set-cookie`, `x-api-key`, `x-csrf-token`.
-- Field names (case-insensitive): `password`, `passwd`, `secret`, `token`, `api_key`, `apikey`, `credit_card`, `creditcard`, `card_number`, `cvv`, `ssn`, `tax_id`.
-- Anything matching `/Bearer\s+[A-Za-z0-9._-]+/gi` in `string` fields.
+- Credential headers inside `context.data.headers` (a plain object): `cookie`, `authorization`, `set-cookie`, `x-api-key`, `x-csrf-token`. The SDK's own outbound headers are never touched.
+- Field names (case-insensitive, anywhere in the tree): `password`, `passwd`, `secret`, `token`, `api_key`, `apikey`, `api-key`, `access_token`, `refresh_token`, `credit_card`, `creditcard`, `card_number`, `cardnumber`, `cvv`, `ssn`, `tax_id`.
+- `Bearer <token>` in `string` fields, when the run after the keyword looks like a credential: at least 16 characters, or containing a digit or one of `-._~+/=`. A string that is exactly a header value (`Bearer abc`) is always redacted; ordinary prose such as `the bearer was a friend` is left alone.
 
 Configured rules look like:
 
