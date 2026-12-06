@@ -343,15 +343,31 @@ describe('flushQueue', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
-  it('does not grow the queue past maxQueueSize when the backend keeps failing', async () => {
+  it('keeps an event in the queue until the delivery succeeds', async () => {
+    let sizeDuringRequest = -1;
+    const fetchMock = vi.fn().mockImplementation(async () => {
+      sizeDuringRequest = await queue.size();
+      return { ok: true, status: 200 };
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    await queue.enqueue(makeEvent('a'));
+    const stats = await flushQueue(BASE_CONFIG);
+    // The event is still stored while the request is in flight, so a crash
+    // or a closed tab mid-flush cannot lose it.
+    expect(sizeDuringRequest).toBe(1);
+    expect(stats).toEqual({ sent: 1, requeued: 0 });
+    expect(await queue.size()).toBe(0);
+  });
+
+  it('keeps every undelivered event in the queue when the backend keeps failing', async () => {
     const fetchMock = vi.fn().mockRejectedValue(new Error('offline'));
     vi.stubGlobal('fetch', fetchMock);
     await queue.enqueue(makeEvent('a'));
     await queue.enqueue(makeEvent('b'));
     await queue.enqueue(makeEvent('c'));
     const stats = await flushQueue({ ...BASE_CONFIG, maxQueueSize: 1, maxRetries: 0 });
-    expect(stats.requeued).toBe(1);
-    expect(await queue.size()).toBe(1);
+    expect(stats).toEqual({ sent: 0, requeued: 3 });
+    expect(await queue.size()).toBe(3);
   });
 
   it('stops at the flush time budget and puts the untouched events back', async () => {

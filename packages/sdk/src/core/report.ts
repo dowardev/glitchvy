@@ -335,51 +335,30 @@ async function persist(event: ReportEvent, config: InitConfig): Promise<SendResu
 }
 
 /**
- * Put events back into the queue, respecting `maxQueueSize`. Returns how many
- * were actually re-queued.
- */
-async function requeue(
-  events: ReportEvent[],
-  maxQueueSize: number,
-): Promise<number> {
-  let requeued = 0;
-  for (const event of events) {
-    try {
-      const current = await queue.size();
-      if (current >= maxQueueSize) continue;
-      await queue.enqueue(event);
-      requeued++;
-    } catch {
-      // drop
-    }
-  }
-  return requeued;
-}
-
-/**
  * Drain the offline queue: each event is sent with the same retry budget the
- * consumer configured (`maxRetries` / `retryBaseMs`); failures are
- * re-enqueued (upsert on eventId avoids duplicates) as long as the queue is
- * below `maxQueueSize`.
+ * consumer configured (`maxRetries` / `retryBaseMs`).
+ *
+ * An event is removed from the queue only after the backend accepted it, so
+ * closing the tab or crashing in the middle of a flush cannot lose what was
+ * not delivered yet. Undelivered events stay where they are — the flush never
+ * re-enqueues, so it cannot grow the queue past `maxQueueSize` either.
  *
  * The whole flush runs under a wall-clock budget
  * ({@link FLUSH_TIME_BUDGET_MS}). Events that could not be attempted before
- * the budget ran out are put back in the queue, so nothing is lost — the
- * flush just resumes on the next one.
+ * the budget ran out stay queued and the flush resumes on the next one.
  */
 export async function flushQueue(
   config: InitConfig,
 ): Promise<{ sent: number; requeued: number }> {
   let events: ReportEvent[];
   try {
-    events = await queue.dequeueAll();
+    events = await queue.peekAll();
   } catch {
     return { sent: 0, requeued: 0 };
   }
 
   const maxRetries = config.maxRetries ?? 3;
   const baseMs = config.retryBaseMs ?? 1000;
-  const maxQueueSize = config.maxQueueSize ?? 100;
   const deadline = Date.now() + flushBudgetMs;
 
   let sent = 0;
@@ -389,25 +368,25 @@ export async function flushQueue(
     const event = events[i]!;
 
     if (Date.now() >= deadline) {
-      // Out of time: the remaining events go back to the queue untouched.
-      requeued += await requeue(events.slice(i), maxQueueSize);
+      // Out of time: the remaining events stay in the queue untouched.
+      requeued += events.length - i;
       break;
     }
 
     const success = await attemptSend(event, config, maxRetries, baseMs, deadline);
-    if (success) {
-      try {
-        await queue.remove(event.eventId);
-        sent++;
-      } catch {
-        // best-effort cleanup
-      }
+    if (!success) {
+      requeued++;
       continue;
     }
 
-    // Respect the same cap as `persist()`: a failing backend must not make
-    // the offline queue grow without bound.
-    requeued += await requeue([event], maxQueueSize);
+    try {
+      await queue.remove(event.eventId);
+      sent++;
+    } catch {
+      // Delivered but still stored: the next flush sends it again and the
+      // backend deduplicates on event_id.
+      requeued++;
+    }
   }
 
   return { sent, requeued };
