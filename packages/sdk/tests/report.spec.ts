@@ -124,6 +124,40 @@ describe('buildEvent', () => {
     expect(data.balance).toBe(100);
   });
 
+  it('redacts credential headers carried in context.data.headers', () => {
+    const ctx = makeScrubCtx(BASE_CONFIG);
+    const ev = buildEvent(BASE_CONFIG, ctx, new Error('boom'), {
+      data: {
+        headers: {
+          Authorization: 'Bearer abc.def-ghi_123',
+          Cookie: 'session=abc',
+          'X-API-Key': 'k',
+          'X-CSRF-Token': 't',
+          'Set-Cookie': 'session=abc',
+          'X-Custom': 'ok',
+        },
+      },
+    }, 'error');
+    const data = ev.context.data as Record<string, unknown>;
+    expect(data.headers).toEqual({
+      Authorization: '[REDACTED]',
+      Cookie: '[REDACTED]',
+      'X-API-Key': '[REDACTED]',
+      'X-CSRF-Token': '[REDACTED]',
+      'Set-Cookie': '[REDACTED]',
+      'X-Custom': 'ok',
+    });
+  });
+
+  it('leaves a non-object context.data.headers untouched', () => {
+    const ctx = makeScrubCtx(BASE_CONFIG);
+    const ev = buildEvent(BASE_CONFIG, ctx, new Error('boom'), {
+      data: { headers: 'not-an-object' },
+    }, 'error');
+    const data = ev.context.data as Record<string, unknown>;
+    expect(data.headers).toBe('not-an-object');
+  });
+
   it('attaches user context + breadcrumb trail', () => {
     const state = getState();
     state.user = { userId: '42' };

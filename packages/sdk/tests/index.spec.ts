@@ -134,7 +134,9 @@ describe('reportError', () => {
     const raw = init.body as string;
     expect(raw).not.toContain('abc+/def==');
     const body = JSON.parse(raw) as { data: { headers: { authorization: string } } };
-    expect(body.data.headers.authorization).toBe('Bearer [REDACTED]');
+    // The header rules mask the whole credential header by key, so nothing
+    // of the value survives — not even the `Bearer ` prefix.
+    expect(body.data.headers.authorization).toBe('[REDACTED]');
   });
 
   it('attaches user context + breadcrumb trail', async () => {

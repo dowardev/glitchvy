@@ -130,3 +130,23 @@ export function scrubHeaders(
   }
   return out;
 }
+
+/**
+ * Apply {@link scrubHeaders} to a consumer-supplied header bag of unknown
+ * shape. Anything that is not a plain object (a string, an array, a number)
+ * is returned untouched, and entries whose value is not a string keep their
+ * value: the header rules only decide by key name.
+ */
+export function scrubHeaderBag(value: unknown): unknown {
+  if (!isPlainObject(value)) return value;
+  const strings: Record<string, string | undefined> = {};
+  for (const [k, v] of Object.entries(value)) {
+    if (typeof v === 'string' || v === undefined) strings[k] = v;
+  }
+  const scrubbed = scrubHeaders(strings);
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(value)) {
+    out[k] = Object.prototype.hasOwnProperty.call(scrubbed, k) ? scrubbed[k] : v;
+  }
+  return out;
+}
