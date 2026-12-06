@@ -148,6 +148,55 @@ class IngestControllerTest extends \Tests\TestCase
         $response->assertJsonValidationErrors('tags');
     }
 
+    public function test_free_form_columns_are_scrubbed_server_side(): void
+    {
+        [$project, $plainKey] = $this->createProjectWithKey();
+
+        $response = $this->withHeaders([
+            'Authorization' => 'Bearer '.$plainKey,
+        ])->postJson('/api/glitchvy/errors', [
+            'environment' => 'production',
+            'error_name' => 'TestError',
+            'error_message' => 'Test message',
+            'data' => [
+                'password' => 'hunter2',
+                'nested' => ['api_key' => 'k', 'note' => 'ok'],
+                'headers' => ['Authorization' => 'Bearer abc.def', 'X-Custom' => 'ok'],
+                'msg' => 'failed with Bearer eyJhbGciOiJIUzI1NiJ9.abc+/def==',
+                'prose' => 'the bearer was a friend',
+                'count' => 3,
+            ],
+            'user_payload' => ['id' => 1, 'email' => 'a@b.c', 'token' => 't'],
+            'breadcrumbs' => [
+                ['message' => 'x', 'data' => ['secret' => 's', 'to' => '/users']],
+            ],
+        ]);
+
+        $response->assertStatus(201);
+
+        $report = ErrorReport::where('project_id', $project->id)->firstOrFail();
+
+        $this->assertSame('[REDACTED]', $report->data['password']);
+        $this->assertSame('[REDACTED]', $report->data['nested']['api_key']);
+        $this->assertSame('ok', $report->data['nested']['note']);
+        $this->assertSame('[REDACTED]', $report->data['headers']['Authorization']);
+        $this->assertSame('ok', $report->data['headers']['X-Custom']);
+        $this->assertSame('failed with Bearer [REDACTED]', $report->data['msg']);
+        $this->assertSame('the bearer was a friend', $report->data['prose']);
+        $this->assertSame(3, $report->data['count']);
+
+        $this->assertSame('[REDACTED]', $report->user_payload['token']);
+        $this->assertSame('a@b.c', $report->user_payload['email']);
+        $this->assertSame(1, $report->user_payload['id']);
+
+        $this->assertSame('[REDACTED]', $report->breadcrumbs[0]['data']['secret']);
+        $this->assertSame('/users', $report->breadcrumbs[0]['data']['to']);
+        $this->assertSame('x', $report->breadcrumbs[0]['message']);
+
+        $stored = json_encode([$report->data, $report->user_payload, $report->breadcrumbs]);
+        $this->assertStringNotContainsString('hunter2', (string) $stored);
+    }
+
     /**
      * Create a project with an API key and return both.
      */
