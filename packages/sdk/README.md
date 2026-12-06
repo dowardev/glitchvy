@@ -158,6 +158,8 @@ Given input `{ entry: { name: 'foo' }, balance: 100 }`, the output is `{ entry: 
 ## Failure semantics
 
 - `reportError(...)` **never throws**. A failing POST retries with exponential backoff; after the budget is exhausted, the event is persisted in the IndexedDB queue and the SDK keeps trying on the browser `online` event.
+- A queued event is removed from the queue only once the backend accepted it, so closing the tab mid-flush does not lose it.
+- A `4xx` the backend will never accept (a `422`, a `400`, a `401`) is a permanent rejection: the event is dropped instead of being retried forever. `429`, `408` and `425` stay retryable.
 - The SDK does **not** modify your original error object.
 
 ## Browser support

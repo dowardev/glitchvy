@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- The SDK stored the credential headers a consumer put in `context.data.headers` verbatim (`cookie`, `authorization`, `set-cookie`, `x-api-key`, `x-csrf-token`): the header scrubbing rules existed but nothing called them. `buildEvent` now runs them on that bag, on top of the generic key rules. The SDK's own outbound auth header is built separately and is never touched.
+- The SDK's bearer pattern redacted any word after `Bearer`, so ordinary prose such as `the bearer was a friend` became `the bearer [REDACTED] a friend`. Only credential-shaped runs are redacted now: a run of at least 16 characters, or one carrying a digit or a token symbol (`-._~+/=`), and always a string that is exactly a header value. JWTs, base64 padding and quoted fragments keep being redacted.
+- The SDK's queue flush deleted every queued event before attempting delivery and put the failures back afterwards, so closing the tab or crashing in the middle of a flush lost the events that were dequeued but not yet re-queued. The flush now reads the queue without deleting and removes an event only after the backend accepted it; undelivered events simply stay queued.
+- The SDK re-queued a payload the backend permanently rejects (a `422`, a `400`, a `401`), so every flush retried it forever until the queue reached `maxQueueSize` and started dropping new events. A `4xx` outside the retryable set (`408`, `425`, `429`) is a permanent rejection now: the event is dropped instead of poisoning the queue.
+
+### Added
+
+- The server scrubs the free-form columns of an ingested error report (`data`, `user_payload`, `breadcrumbs`) before storing them, with the same rules as the SDK's client-side scrubber. The SDK's scrubber was the only PII boundary in the product, so anything it did not redact — or anything a client that does not use the SDK sent — was stored verbatim and shown in the dashboard.
+
 > Unreleased changes of `dowardev/glitchvy-server` (Laravel) and `glitchvy-admin` (Vue 3 + Ionic), tracked in [issue #6](https://gitlab.com/dowardev/glitchvy/-/issues/6).
 
 ### Added

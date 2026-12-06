@@ -108,6 +108,16 @@ budget the endpoint answers `429`.
 object of string values (the shape the SDK sends and the dashboard renders as
 `key: value` badges); a JSON list is rejected with `422`.
 
+**Server-side scrubbing:** the free-form columns (`data`, `user_payload`,
+`breadcrumbs`) are scrubbed before they are stored, so a client that does not
+use the SDK cannot store credentials verbatim. The rules mirror the SDK's:
+field names such as `password`, `secret`, `token` and `api_key` are redacted
+anywhere in the tree, credential headers (`cookie`, `authorization`,
+`set-cookie`, `x-api-key`, `x-csrf-token`) are redacted inside a `headers`
+object, and credential-shaped `Bearer <token>` runs inside strings are
+redacted. The SDK's client-side scrubber stays the first layer; this one is
+the backstop.
+
 ### Admin (Sanctum)
 
 Two ways to authenticate:
