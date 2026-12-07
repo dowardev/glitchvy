@@ -7,16 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Added
-
-- The ingestion endpoint scrubs the free-form columns of the stored error report (`data`, `user_payload`, `breadcrumbs`) with the same rules as the SDK's client-side scrubber: field names such as `password`, `secret`, `token` and `api_key` are redacted anywhere in the tree, credential headers (`cookie`, `authorization`, `set-cookie`, `x-api-key`, `x-csrf-token`) are redacted inside a `headers` object, and credential-shaped `Bearer <token>` runs inside strings are redacted. The SDK's scrubber was the only PII boundary in the product, so anything it did not redact — or anything a client that does not use the SDK sent — was stored verbatim.
-
 ### Fixed
 
 - The admin SPA could not open a session from a loopback port other than the default ones, and answered `Unauthenticated` on its first data request. The stateful domains now cover the loopback interface on any port (the SPA runs on a port of its own, and it changes between runs), and `SANCTUM_STATEFUL_DOMAINS` adds the deployment domains to that list instead of replacing it. The port wildcard is a `Str::is` pattern (Sanctum matches the origin against `"<entry>/*"`), not a Sanctum feature.
 
 ### Added
 
+- The ingestion endpoint scrubs the free-form columns of the stored error report (`data`, `user_payload`, `breadcrumbs`) with the same rules as the SDK's client-side scrubber: field names such as `password`, `secret`, `token` and `api_key` are redacted anywhere in the tree, credential headers (`cookie`, `authorization`, `set-cookie`, `x-api-key`, `x-csrf-token`) are redacted inside a `headers` object, and credential-shaped `Bearer <token>` runs inside strings are redacted. The SDK's scrubber was the only PII boundary in the product, so anything it did not redact — or anything a client that does not use the SDK sent — was stored verbatim.
 - Project ownership: the `projects` table has a `user_id` column and every admin project endpoint is scoped by the authenticated admin (`GET`/`POST /api/projects`, `GET`/`POST /api/projects/{id}/api-keys`). A project of another admin answers `404`. The projects that already existed are assigned to the operator (the first admin) by the migration.
 - Error report ownership: the error report endpoints (`GET /api/glitchvy/errors`, `GET /api/glitchvy/errors/{id}`, `PATCH /api/glitchvy/errors/{id}/status`, `GET /api/glitchvy/errors/{id}/screenshot`) are scoped by the same relation, since a report belongs to a project. The listing holds only the reports of the projects the authenticated admin owns (plus the ones nobody owns), and a report of a project of another admin answers `404`.
 - Initial release of the standalone Laravel 13 multi-tenant error-reporting server.
