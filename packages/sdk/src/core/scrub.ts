@@ -31,6 +31,14 @@ const TOKEN_CREDENTIAL_MARK_REGEX = /[0-9\-._~+/=]/;
 /** Sentence punctuation trailing the run is not part of the credential. */
 const TRAILING_PUNCTUATION_REGEX = /[.,;:!?]+$/;
 /**
+ * The closing delimiters and sentence punctuation that can trail a bearer
+ * run are not part of the credential: `request failed (Bearer abcdefgh)`
+ * carries the run `abcdefgh)`. They are split off before the credential
+ * shape is judged and put back after the mask, so the delimiter does not
+ * hide the credential and the text keeps its structure.
+ */
+const TRAILING_NOISE_REGEX = /[.,;:!?)\]}>]+$/;
+/**
  * A credential header name followed by a colon right before the keyword:
  * `Authorization: Bearer abc`. The label is what makes the run a header
  * value instead of a word of the sentence.
@@ -211,8 +219,12 @@ function maskBearer(value: string): string {
         after.length > 0 &&
         /["'`]/.test(before[before.length - 1]!) &&
         before[before.length - 1] === after[0];
-      if (isHeaderValue || hasHeaderLabel || isQuoted || isCredentialShaped(run)) {
-        return `${keyword}${gap}${MASK}`;
+      // The closing delimiters and punctuation of the run are not part of
+      // the credential: they are judged apart and put back after the mask.
+      const suffix = run.match(TRAILING_NOISE_REGEX)?.[0] ?? '';
+      const core = suffix ? run.slice(0, run.length - suffix.length) : run;
+      if (isHeaderValue || hasHeaderLabel || isQuoted || isCredentialShaped(core)) {
+        return `${keyword}${gap}${MASK}${suffix}`;
       }
       return match;
     },

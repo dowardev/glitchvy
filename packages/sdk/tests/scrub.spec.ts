@@ -184,6 +184,19 @@ describe('scrub', () => {
     });
   });
 
+  it('redacts a bearer credential followed by a closing delimiter', () => {
+    const ctx = buildScrubContext();
+    expect(scrub({ msg: 'request failed (Bearer abcdefgh)' }, ctx)).toEqual({
+      msg: 'request failed (Bearer [REDACTED])',
+    });
+    expect(scrub({ msg: 'request failed [Bearer abcdefgh]' }, ctx)).toEqual({
+      msg: 'request failed [Bearer [REDACTED]]',
+    });
+    expect(scrub({ msg: 'request failed {Bearer abcdefgh}' }, ctx)).toEqual({
+      msg: 'request failed {Bearer [REDACTED]}',
+    });
+  });
+
   it('redacts a long opaque token run that follows the keyword', () => {
     const ctx = buildScrubContext();
     const out = scrub(

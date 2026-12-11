@@ -63,6 +63,15 @@ class PayloadScrubber
     private const TRAILING_PUNCTUATION_REGEX = '/[.,;:!?]+$/';
 
     /**
+     * The closing delimiters and sentence punctuation that can trail a bearer
+     * run are not part of the credential: `request failed (Bearer abcdefgh)`
+     * carries the run `abcdefgh)`. They are split off before the credential
+     * shape is judged and put back after the mask, so the delimiter does not
+     * hide the credential and the text keeps its structure.
+     */
+    private const TRAILING_NOISE_REGEX = '/[.,;:!?)\]}>]+$/';
+
+    /**
      * A run this long counts as an opaque credential on its own, whatever
      * characters it uses.
      */
@@ -206,12 +215,21 @@ class PayloadScrubber
             $hasHeaderLabel = (bool) preg_match(self::BEARER_HEADER_LABEL_REGEX, $before);
             $isQuoted = self::isQuotedRun($before, $after);
 
-            if (! $isHeaderValue && ! $hasHeaderLabel && ! $isQuoted && ! self::isCredentialShaped($run)) {
+            // The closing delimiters and punctuation of the run are not part
+            // of the credential: they are judged apart and put back after
+            // the mask.
+            $suffix = '';
+            if (preg_match(self::TRAILING_NOISE_REGEX, $run, $noiseMatch) === 1) {
+                $suffix = $noiseMatch[0];
+            }
+            $core = $suffix === '' ? $run : substr($run, 0, strlen($run) - strlen($suffix));
+
+            if (! $isHeaderValue && ! $hasHeaderLabel && ! $isQuoted && ! self::isCredentialShaped($core)) {
                 continue;
             }
 
             $out .= substr($value, $cursor, $offset - $cursor);
-            $out .= $keyword.$gap.self::MASK;
+            $out .= $keyword.$gap.self::MASK.$suffix;
             $cursor = $offset + strlen($full);
         }
 

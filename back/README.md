@@ -117,7 +117,10 @@ anywhere in the tree, credential headers (`cookie`, `authorization`,
 object, and credential-shaped `Bearer <token>` runs inside strings are
 redacted. A purely alphabetic run counts as a credential from 8 characters
 on (`Bearer abcdefgh`), while a shorter word stays readable (`Bearer token`);
-the SDK applies the same rule, so client and server do not disagree. The
+the closing delimiters are set apart before the shape is judged, so
+`request failed (Bearer abcdefgh)` becomes `request failed (Bearer
+[REDACTED])`. The SDK applies the same rule, so client and server do not
+disagree. The
 SDK's client-side scrubber stays the first layer; this one is
 the backstop.
 
