@@ -6,7 +6,8 @@
  * here and flushed on the `online` event.
  *
  * Storage shape: a single object store `queue` keyed by `eventId`. Upsert on
- * enqueue — re-queuing the same event replaces the previous copy.
+ * enqueue — re-queuing the same event replaces the previous copy. The queue
+ * is read without deleting (`peekAll`); removal is explicit (`remove`).
  *
  * Test env: `fake-indexeddb/auto` is loaded by `tests/setup.ts`.
  */
@@ -59,27 +60,16 @@ export async function enqueue(event: ReportEvent): Promise<void> {
   await txToPromise(tx);
 }
 
-/** Atomically read every queued event and remove them. */
-export async function dequeueAll(): Promise<ReportEvent[]> {
+/**
+ * Read every queued event without removing it. The flush deletes an event
+ * only once the backend accepted it, so a crash or a closed tab in the middle
+ * of a flush cannot lose what was not delivered yet.
+ */
+export async function peekAll(): Promise<ReportEvent[]> {
   const db = await openDb();
-  const tx = db.transaction(STORE_NAME, 'readwrite');
-  const store = tx.objectStore(STORE_NAME);
-  const events: ReportEvent[] = [];
-
-  return new Promise<ReportEvent[]>((resolve, reject) => {
-    const cursorReq = store.openCursor();
-    cursorReq.onsuccess = () => {
-      const cursor = cursorReq.result;
-      if (cursor) {
-        events.push(cursor.value as ReportEvent);
-        cursor.delete();
-        cursor.continue();
-      }
-    };
-    cursorReq.onerror = () => reject(cursorReq.error ?? new Error('IDB cursor failed'));
-    tx.oncomplete = () => resolve(events);
-    tx.onerror = () => reject(tx.error ?? new Error('IDB transaction failed'));
-  });
+  const tx = db.transaction(STORE_NAME, 'readonly');
+  const req = tx.objectStore(STORE_NAME).getAll();
+  return reqToPromise<ReportEvent[]>(req);
 }
 
 export async function remove(eventId: string): Promise<void> {

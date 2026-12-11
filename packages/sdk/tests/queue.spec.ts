@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { describe, it, expect } from 'vitest';
-import { clear, dequeueAll, enqueue, remove, size } from '../src/core/queue.js';
+import { clear, enqueue, peekAll, remove, size } from '../src/core/queue.js';
 import type { ReportEvent } from '../src/types.js';
 
 function makeEvent(id: string): ReportEvent {
@@ -30,13 +30,14 @@ describe('queue (IndexedDB)', () => {
     expect(await size()).toBe(2);
   });
 
-  it('dequeueAll returns enqueued events and removes them', async () => {
+  it('peekAll returns enqueued events without removing them', async () => {
     await clear();
     await enqueue(makeEvent('x'));
     await enqueue(makeEvent('y'));
-    const all = await dequeueAll();
+    const all = await peekAll();
     expect(all.map((e) => e.eventId).sort()).toEqual(['x', 'y']);
-    expect(await size()).toBe(0);
+    expect(await size()).toBe(2);
+    expect((await peekAll()).map((e) => e.eventId).sort()).toEqual(['x', 'y']);
   });
 
   it('upsert on enqueue (same eventId replaces)', async () => {
@@ -51,7 +52,7 @@ describe('queue (IndexedDB)', () => {
     await enqueue(makeEvent('keep'));
     await enqueue(makeEvent('drop'));
     await remove('drop');
-    const all = await dequeueAll();
+    const all = await peekAll();
     expect(all.map((e) => e.eventId)).toEqual(['keep']);
   });
 

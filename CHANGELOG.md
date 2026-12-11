@@ -25,11 +25,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Project ownership, tracked in [issue #2](https://gitlab.com/dowardev/glitchvy/-/issues/2): a project belongs to an admin, and the admin project endpoints (`GET`/`POST /api/projects`, `GET`/`POST /api/projects/{id}/api-keys`) are scoped by the authenticated admin. A project of another admin answers `404`, so the caller cannot learn that it exists. The projects that already existed are assigned to the operator (the first admin) by the migration, so none of them is left unreachable. The admin SPA reads the same scoped endpoints, so its project list and API key listing are scoped by the same relation.
 - Error report ownership, tracked in [issue #7](https://gitlab.com/dowardev/glitchvy/-/issues/7): the error report endpoints (`GET /api/glitchvy/errors`, `GET /api/glitchvy/errors/{id}`, `PATCH /api/glitchvy/errors/{id}/status`, `GET /api/glitchvy/errors/{id}/screenshot`) are scoped by the same relation, since a report belongs to a project. The listing holds only the reports of the projects the authenticated admin owns (plus the ones nobody owns), and a report of a project of another admin answers `404`.
+- The server scrubs the free-form columns of an ingested error report (`data`, `user_payload`, `breadcrumbs`) before storing them, with the same rules as the SDK's client-side scrubber. The SDK's scrubber was the only PII boundary in the product, so anything it did not redact — or anything a client that does not use the SDK sent — was stored verbatim and shown in the dashboard.
 
 ### Fixed
 - The deploy pipeline now refuses an empty or invalid private key with an explicit message. Before, the
   runner installed the empty or bogus content as the ssh identity and the job died later with an opaque
   key error.
+
+**`@dowardev/glitchvy`** (SDK)
+
+- The SDK stored the credential headers a consumer put in `context.data.headers` verbatim (`cookie`, `authorization`, `set-cookie`, `x-api-key`, `x-csrf-token`): the header scrubbing rules existed but nothing called them. The scrubber now applies them to any header bag in the tree (`data.headers`, `data.request.headers`, …), on top of the generic key rules. The SDK's own outbound auth header is built separately and is never touched.
+- The SDK's bearer pattern redacted any word after `Bearer`, so ordinary prose such as `the bearer was a friend` became `the bearer [REDACTED] a friend`. Only credential-shaped runs are redacted now: a run of at least 16 characters, or one carrying a digit or a token symbol (`-._~+/=`), a string that is exactly a header value (`Bearer abc`), a run that follows a credential header label (`Authorization: Bearer abc`), and a quoted run (`"Bearer abc"`). JWTs, base64 padding and quoted fragments keep being redacted.
+- The SDK's queue flush deleted every queued event before attempting delivery and put the failures back afterwards, so closing the tab or crashing in the middle of a flush lost the events that were dequeued but not yet re-queued. The flush now reads the queue without deleting and removes an event only after the backend accepted it; undelivered events simply stay queued.
+- The SDK re-queued a payload the backend permanently rejects (a `422`, a `400`, a `401`), so every flush retried it forever until the queue reached `maxQueueSize` and started dropping new events. A `4xx` outside the retryable set (`408`, `425`, `429`) is a permanent rejection now: the event is dropped instead of poisoning the queue.
 
 **`dowardev/glitchvy-server`** (Laravel)
 

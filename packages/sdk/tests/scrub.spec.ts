@@ -111,6 +111,101 @@ describe('scrub', () => {
     expect(out.msg).toBe('header was "Bearer [REDACTED]" and failed');
   });
 
+  it('redacts a short token that follows a credential header label', () => {
+    const ctx = buildScrubContext();
+    expect(scrub({ msg: 'Authorization: Bearer abc' }, ctx)).toEqual({
+      msg: 'Authorization: Bearer [REDACTED]',
+    });
+    expect(scrub({ msg: 'Cookie: Bearer abc' }, ctx)).toEqual({
+      msg: 'Cookie: Bearer [REDACTED]',
+    });
+  });
+
+  it('redacts a quoted short token', () => {
+    const ctx = buildScrubContext();
+    expect(scrub({ msg: 'was "Bearer abc" here' }, ctx)).toEqual({
+      msg: 'was "Bearer [REDACTED]" here',
+    });
+  });
+
+  it('redacts the credential headers of a nested header bag', () => {
+    const ctx = buildScrubContext();
+    const out = scrub(
+      {
+        request: {
+          headers: { Authorization: 'Bearer abc', Cookie: 'session=abc', 'X-Custom': 'ok' },
+        },
+      },
+      ctx,
+    ) as { request: { headers: Record<string, string> } };
+    expect(out.request.headers).toEqual({
+      Authorization: '[REDACTED]',
+      Cookie: '[REDACTED]',
+      'X-Custom': 'ok',
+    });
+  });
+
+  it('does not redact ordinary prose that follows the word "bearer"', () => {
+    const ctx = buildScrubContext();
+    expect(scrub({ msg: 'the bearer was a friend' }, ctx)).toEqual({
+      msg: 'the bearer was a friend',
+    });
+    expect(scrub({ msg: 'Bearer authentication failed' }, ctx)).toEqual({
+      msg: 'Bearer authentication failed',
+    });
+    expect(scrub({ msg: 'the bearer of the news.' }, ctx)).toEqual({
+      msg: 'the bearer of the news.',
+    });
+  });
+
+  it('redacts a value that starts with "Bearer " even when the token is opaque', () => {
+    const ctx = buildScrubContext();
+    const out = scrub({ msg: 'Bearer abcdefgh' }, ctx) as Record<string, string>;
+    expect(out.msg).toBe('Bearer [REDACTED]');
+  });
+
+  it('redacts an alphabetic bearer run that reaches the credential length', () => {
+    const ctx = buildScrubContext();
+    expect(scrub({ msg: 'request failed: Bearer abcdefgh' }, ctx)).toEqual({
+      msg: 'request failed: Bearer [REDACTED]',
+    });
+    expect(scrub({ msg: 'the bearer zyxwvutsrq failed' }, ctx)).toEqual({
+      msg: 'the bearer [REDACTED] failed',
+    });
+  });
+
+  it('keeps short alphabetic prose after the keyword readable', () => {
+    const ctx = buildScrubContext();
+    expect(scrub({ msg: 'request failed: Bearer token' }, ctx)).toEqual({
+      msg: 'request failed: Bearer token',
+    });
+    expect(scrub({ msg: 'the bearer xyzzy failed' }, ctx)).toEqual({
+      msg: 'the bearer xyzzy failed',
+    });
+  });
+
+  it('redacts a bearer credential followed by a closing delimiter', () => {
+    const ctx = buildScrubContext();
+    expect(scrub({ msg: 'request failed (Bearer abcdefgh)' }, ctx)).toEqual({
+      msg: 'request failed (Bearer [REDACTED])',
+    });
+    expect(scrub({ msg: 'request failed [Bearer abcdefgh]' }, ctx)).toEqual({
+      msg: 'request failed [Bearer [REDACTED]]',
+    });
+    expect(scrub({ msg: 'request failed {Bearer abcdefgh}' }, ctx)).toEqual({
+      msg: 'request failed {Bearer [REDACTED]}',
+    });
+  });
+
+  it('redacts a long opaque token run that follows the keyword', () => {
+    const ctx = buildScrubContext();
+    const out = scrub(
+      { msg: 'token: Bearer abcdefghijklmnopqrst done' },
+      ctx,
+    ) as Record<string, string>;
+    expect(out.msg).toBe('token: Bearer [REDACTED] done');
+  });
+
   it('walks arrays element-wise', () => {
     const ctx = buildScrubContext();
     const out = scrub(
