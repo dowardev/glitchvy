@@ -164,6 +164,16 @@ describe('scrub', () => {
     expect(out.msg).toBe('Bearer [REDACTED]');
   });
 
+  it('redacts a short alphabetic bearer run that is not prose', () => {
+    const ctx = buildScrubContext();
+    expect(scrub({ msg: 'request failed: Bearer abcdefgh' }, ctx)).toEqual({
+      msg: 'request failed: Bearer [REDACTED]',
+    });
+    expect(scrub({ msg: 'the bearer xyzzy failed' }, ctx)).toEqual({
+      msg: 'the bearer [REDACTED] failed',
+    });
+  });
+
   it('redacts a long opaque token run that follows the keyword', () => {
     const ctx = buildScrubContext();
     const out = scrub(

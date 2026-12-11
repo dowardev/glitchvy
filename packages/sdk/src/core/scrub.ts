@@ -38,11 +38,86 @@ const TRAILING_PUNCTUATION_REGEX = /[.,;:!?]+$/;
 const HEADER_LABEL_REGEX =
   /(?:^|[\s;,(])(authorization|proxy-authorization|cookie|set-cookie|x-api-key|x-csrf-token|access-token|api-key|token)\s*:\s*$/i;
 /**
- * A purely alphabetic run is only treated as a credential when it is this
- * long: prose words that follow "bearer" ("was", "authentication") must stay
- * readable, and real opaque tokens are never this short.
+ * A run this long counts as an opaque credential on its own, whatever
+ * characters it uses.
  */
 const MIN_OPAQUE_TOKEN_LENGTH = 16;
+/**
+ * The words that ordinary prose puts right after "bearer" ("the bearer was a
+ * friend", "Bearer authentication failed"). They are the only short
+ * alphabetic runs that stay readable: any other short alphabetic run is a
+ * credential, because a real token can be eight lowercase letters long
+ * (`Bearer abcdefgh`) and no length rule can tell it from a word.
+ */
+const PROSE_WORDS_AFTER_BEARER = new Set<string>([
+  'a',
+  'an',
+  'and',
+  'are',
+  'as',
+  'at',
+  'authentication',
+  'authorization',
+  'be',
+  'been',
+  'being',
+  'but',
+  'by',
+  'can',
+  'could',
+  'denied',
+  'did',
+  'do',
+  'does',
+  'error',
+  'expired',
+  'failed',
+  'failure',
+  'for',
+  'from',
+  'had',
+  'has',
+  'have',
+  'header',
+  'headers',
+  'in',
+  'invalid',
+  'is',
+  'it',
+  'its',
+  'may',
+  'might',
+  'missing',
+  'must',
+  'needed',
+  'no',
+  'not',
+  'of',
+  'on',
+  'or',
+  'present',
+  'rejected',
+  'refused',
+  'required',
+  'scheme',
+  'should',
+  'that',
+  'the',
+  'these',
+  'this',
+  'those',
+  'to',
+  'type',
+  'unknown',
+  'unexpected',
+  'value',
+  'values',
+  'was',
+  'were',
+  'will',
+  'with',
+  'would',
+]);
 
 /**
  * Whether the run that follows the `Bearer` keyword looks like a credential
@@ -53,7 +128,10 @@ function isCredentialShaped(run: string): boolean {
   if (core.length === 0) return false;
   if (!TOKEN_RUN_REGEX.test(core)) return false;
   if (core.length >= MIN_OPAQUE_TOKEN_LENGTH) return true;
-  return TOKEN_CREDENTIAL_MARK_REGEX.test(core);
+  if (TOKEN_CREDENTIAL_MARK_REGEX.test(core)) return true;
+  // A short purely alphabetic run is a credential unless it is one of the
+  // words that prose puts after "bearer".
+  return !PROSE_WORDS_AFTER_BEARER.has(core.toLowerCase());
 }
 
 /**

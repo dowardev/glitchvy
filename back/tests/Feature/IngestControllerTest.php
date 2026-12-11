@@ -163,6 +163,7 @@ class IngestControllerTest extends \Tests\TestCase
                 'nested' => ['api_key' => 'k', 'note' => 'ok'],
                 'headers' => ['Authorization' => 'Bearer abc.def', 'X-Custom' => 'ok'],
                 'msg' => 'failed with Bearer eyJhbGciOiJIUzI1NiJ9.abc+/def==',
+                'leak' => 'request failed: Bearer abcdefgh',
                 'prose' => 'the bearer was a friend',
                 'count' => 3,
             ],
@@ -182,6 +183,7 @@ class IngestControllerTest extends \Tests\TestCase
         $this->assertSame('[REDACTED]', $report->data['headers']['Authorization']);
         $this->assertSame('ok', $report->data['headers']['X-Custom']);
         $this->assertSame('failed with Bearer [REDACTED]', $report->data['msg']);
+        $this->assertSame('request failed: Bearer [REDACTED]', $report->data['leak']);
         $this->assertSame('the bearer was a friend', $report->data['prose']);
         $this->assertSame(3, $report->data['count']);
 

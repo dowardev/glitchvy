@@ -63,10 +63,29 @@ class PayloadScrubber
     private const TRAILING_PUNCTUATION_REGEX = '/[.,;:!?]+$/';
 
     /**
-     * A purely alphabetic run only counts as a credential when it is this
-     * long, so prose that follows the word "bearer" stays readable.
+     * A run this long counts as an opaque credential on its own, whatever
+     * characters it uses.
      */
     private const MIN_OPAQUE_TOKEN_LENGTH = 16;
+
+    /**
+     * The words that ordinary prose puts right after "bearer" ("the bearer was
+     * a friend", "Bearer authentication failed"). They are the only short
+     * alphabetic runs that stay readable: any other short alphabetic run is a
+     * credential, because a real token can be eight lowercase letters long
+     * (`Bearer abcdefgh`) and no length rule can tell it from a word.
+     */
+    private const PROSE_WORDS_AFTER_BEARER = [
+        'a', 'an', 'and', 'are', 'as', 'at', 'authentication', 'authorization',
+        'be', 'been', 'being', 'but', 'by', 'can', 'could', 'denied', 'did',
+        'do', 'does', 'error', 'expired', 'failed', 'failure', 'for', 'from',
+        'had', 'has', 'have', 'header', 'headers', 'in', 'invalid', 'is', 'it',
+        'its', 'may', 'might', 'missing', 'must', 'needed', 'no', 'not', 'of',
+        'on', 'or', 'present', 'rejected', 'refused', 'required', 'scheme',
+        'should', 'that', 'the', 'these', 'this', 'those', 'to', 'type',
+        'unknown', 'unexpected', 'value', 'values', 'was', 'were', 'will',
+        'with', 'would',
+    ];
 
     /**
      * Scrub a decoded JSON value, returning a new value of the same shape.
@@ -217,6 +236,12 @@ class PayloadScrubber
             return true;
         }
 
-        return (bool) preg_match(self::TOKEN_CREDENTIAL_MARK_REGEX, $core);
+        if (preg_match(self::TOKEN_CREDENTIAL_MARK_REGEX, $core)) {
+            return true;
+        }
+
+        // A short purely alphabetic run is a credential unless it is one of
+        // the words that prose puts after "bearer".
+        return ! in_array(strtolower($core), self::PROSE_WORDS_AFTER_BEARER, true);
     }
 }
