@@ -123,14 +123,16 @@ class PayloadScrubber
     }
 
     /**
-     * Mask every leaf of a too-deep subtree, keeping the shape (a list stays
-     * a list, an object stays an object).
+     * Mask every leaf of a too-deep subtree, keeping the shape at every
+     * level (a list stays a list, an object stays an object). Nested
+     * subtrees are masked recursively instead of being discarded, so the
+     * stored column keeps the structure the client sent.
      */
     private static function maskLeaves(array $value): array
     {
         $out = [];
         foreach ($value as $key => $item) {
-            $out[$key] = is_array($item) ? [] : self::MASK;
+            $out[$key] = is_array($item) ? self::maskLeaves($item) : self::MASK;
         }
 
         return $out;

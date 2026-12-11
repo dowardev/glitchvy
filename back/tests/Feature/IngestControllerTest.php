@@ -227,6 +227,42 @@ class IngestControllerTest extends \Tests\TestCase
         $this->assertStringNotContainsString('leaf', (string) json_encode($stored));
     }
 
+    public function test_deeply_nested_free_form_columns_keep_every_level_below_the_depth_limit(): void
+    {
+        [$project, $plainKey] = $this->createProjectWithKey();
+
+        $depth = 40;
+        $deep = 'leaf';
+        for ($i = 0; $i < $depth; $i++) {
+            $deep = ['n' => $deep];
+        }
+
+        $response = $this->withHeaders([
+            'Authorization' => 'Bearer '.$plainKey,
+        ])->postJson('/api/glitchvy/errors', [
+            'environment' => 'production',
+            'error_name' => 'TestError',
+            'error_message' => 'Test message',
+            'data' => ['deep' => $deep],
+        ]);
+
+        $response->assertStatus(201);
+
+        $report = ErrorReport::where('project_id', $project->id)->firstOrFail();
+        $stored = $report->data['deep'];
+
+        // Below the depth limit the subtree is masked leaf by leaf: every
+        // level keeps its shape instead of collapsing into an empty array.
+        for ($i = 0; $i < $depth; $i++) {
+            $this->assertIsArray($stored, "level {$i} is not an array");
+            $this->assertArrayHasKey('n', $stored, "level {$i} lost its key");
+            $stored = $stored['n'];
+        }
+
+        // The leaf value itself is masked, never stored verbatim.
+        $this->assertSame('[REDACTED]', $stored);
+    }
+
     /**
      * Create a project with an API key and return both.
      */
