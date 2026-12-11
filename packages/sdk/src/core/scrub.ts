@@ -43,14 +43,26 @@ const HEADER_LABEL_REGEX =
  */
 const MIN_OPAQUE_TOKEN_LENGTH = 16;
 /**
+ * The length at which a purely alphabetic run counts as a credential. Below
+ * it, a run is a word of the sentence ("Bearer token", "the bearer xyzzy
+ * failed") and stays readable; at or above it, the run is a credential
+ * unless prose explicitly names it (see `PROSE_WORDS_AFTER_BEARER`).
+ *
+ * Eight is the shortest length that still catches a real token
+ * (`Bearer abcdefgh`), and it is short enough that ordinary words such as
+ * "token" or "denied" keep their readability.
+ */
+const MIN_ALPHABETIC_CREDENTIAL_LENGTH = 8;
+/**
  * The words that ordinary prose puts right after "bearer" ("the bearer was a
- * friend", "Bearer authentication failed"). They are the only short
- * alphabetic runs that stay readable: any other short alphabetic run is a
- * credential, because a real token can be eight lowercase letters long
- * (`Bearer abcdefgh`) and no length rule can tell it from a word.
+ * friend", "Bearer authentication failed"). A run shorter than
+ * `MIN_ALPHABETIC_CREDENTIAL_LENGTH` is prose on its own; this list names
+ * the longer prose words, so "Bearer accepted" stays readable while
+ * "Bearer abcdefgh" does not.
  */
 const PROSE_WORDS_AFTER_BEARER = new Set<string>([
   'a',
+  'accepted',
   'an',
   'and',
   'are',
@@ -58,6 +70,7 @@ const PROSE_WORDS_AFTER_BEARER = new Set<string>([
   'at',
   'authentication',
   'authorization',
+  'authorized',
   'be',
   'been',
   'being',
@@ -65,22 +78,27 @@ const PROSE_WORDS_AFTER_BEARER = new Set<string>([
   'by',
   'can',
   'could',
+  'credential',
+  'credentials',
   'denied',
   'did',
   'do',
   'does',
   'error',
   'expired',
+  'expected',
   'failed',
   'failure',
   'for',
   'from',
+  'granted',
   'had',
   'has',
   'have',
   'header',
   'headers',
   'in',
+  'included',
   'invalid',
   'is',
   'it',
@@ -92,24 +110,45 @@ const PROSE_WORDS_AFTER_BEARER = new Set<string>([
   'needed',
   'no',
   'not',
+  'obtained',
   'of',
   'on',
   'or',
+  'permission',
+  'permissions',
   'present',
+  'presented',
+  'provided',
+  'received',
   'rejected',
   'refused',
+  'refresh',
+  'reissued',
+  'released',
+  'renewed',
   'required',
+  'returned',
+  'revoked',
+  'rotated',
   'scheme',
+  'session',
   'should',
+  'supplied',
   'that',
   'the',
   'these',
   'this',
   'those',
   'to',
+  'token',
+  'tokens',
   'type',
+  'undefined',
   'unknown',
+  'unsupported',
   'unexpected',
+  'unavailable',
+  'valid',
   'value',
   'values',
   'was',
@@ -129,8 +168,10 @@ function isCredentialShaped(run: string): boolean {
   if (!TOKEN_RUN_REGEX.test(core)) return false;
   if (core.length >= MIN_OPAQUE_TOKEN_LENGTH) return true;
   if (TOKEN_CREDENTIAL_MARK_REGEX.test(core)) return true;
-  // A short purely alphabetic run is a credential unless it is one of the
-  // words that prose puts after "bearer".
+  // A purely alphabetic run shorter than the credential threshold is a word
+  // of the sentence: prose such as "Bearer token" stays readable.
+  if (core.length < MIN_ALPHABETIC_CREDENTIAL_LENGTH) return false;
+  // From that length on it counts as a credential unless prose names it.
   return !PROSE_WORDS_AFTER_BEARER.has(core.toLowerCase());
 }
 

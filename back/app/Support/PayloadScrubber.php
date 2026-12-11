@@ -69,22 +69,34 @@ class PayloadScrubber
     private const MIN_OPAQUE_TOKEN_LENGTH = 16;
 
     /**
+     * The length at which a purely alphabetic run counts as a credential.
+     * Below it, a run is a word of the sentence ("Bearer token", "the bearer
+     * xyzzy failed") and stays readable; at or above it, the run is a
+     * credential unless prose explicitly names it (see
+     * `PROSE_WORDS_AFTER_BEARER`).
+     */
+    private const MIN_ALPHABETIC_CREDENTIAL_LENGTH = 8;
+
+    /**
      * The words that ordinary prose puts right after "bearer" ("the bearer was
-     * a friend", "Bearer authentication failed"). They are the only short
-     * alphabetic runs that stay readable: any other short alphabetic run is a
-     * credential, because a real token can be eight lowercase letters long
-     * (`Bearer abcdefgh`) and no length rule can tell it from a word.
+     * a friend", "Bearer authentication failed"). A run shorter than
+     * `MIN_ALPHABETIC_CREDENTIAL_LENGTH` is prose on its own; this list names
+     * the longer prose words, so "Bearer accepted" stays readable while
+     * "Bearer abcdefgh" does not.
      */
     private const PROSE_WORDS_AFTER_BEARER = [
-        'a', 'an', 'and', 'are', 'as', 'at', 'authentication', 'authorization',
-        'be', 'been', 'being', 'but', 'by', 'can', 'could', 'denied', 'did',
-        'do', 'does', 'error', 'expired', 'failed', 'failure', 'for', 'from',
-        'had', 'has', 'have', 'header', 'headers', 'in', 'invalid', 'is', 'it',
-        'its', 'may', 'might', 'missing', 'must', 'needed', 'no', 'not', 'of',
-        'on', 'or', 'present', 'rejected', 'refused', 'required', 'scheme',
-        'should', 'that', 'the', 'these', 'this', 'those', 'to', 'type',
-        'unknown', 'unexpected', 'value', 'values', 'was', 'were', 'will',
-        'with', 'would',
+        'a', 'accepted', 'an', 'and', 'are', 'as', 'at', 'authentication', 'authorization',
+        'authorized', 'be', 'been', 'being', 'but', 'by', 'can', 'could', 'credential',
+        'credentials', 'denied', 'did', 'do', 'does', 'error', 'expired', 'expected',
+        'failed', 'failure', 'for', 'from', 'granted', 'had', 'has', 'have', 'header',
+        'headers', 'in', 'included', 'invalid', 'is', 'it', 'its', 'may', 'might',
+        'missing', 'must', 'needed', 'no', 'not', 'obtained', 'of', 'on', 'or',
+        'permission', 'permissions', 'present', 'presented', 'provided', 'received',
+        'rejected', 'refused', 'refresh', 'reissued', 'released', 'renewed', 'required',
+        'returned', 'revoked', 'rotated', 'scheme', 'session', 'should', 'supplied',
+        'that', 'the', 'these', 'this', 'those', 'to', 'token', 'tokens', 'type',
+        'undefined', 'unknown', 'unsupported', 'unexpected', 'unavailable', 'valid',
+        'value', 'values', 'was', 'were', 'will', 'with', 'would',
     ];
 
     /**
@@ -240,8 +252,13 @@ class PayloadScrubber
             return true;
         }
 
-        // A short purely alphabetic run is a credential unless it is one of
-        // the words that prose puts after "bearer".
+        // A purely alphabetic run shorter than the credential threshold is a
+        // word of the sentence: prose such as "Bearer token" stays readable.
+        if (strlen($core) < self::MIN_ALPHABETIC_CREDENTIAL_LENGTH) {
+            return false;
+        }
+
+        // From that length on it counts as a credential unless prose names it.
         return ! in_array(strtolower($core), self::PROSE_WORDS_AFTER_BEARER, true);
     }
 }

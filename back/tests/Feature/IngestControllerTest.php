@@ -165,6 +165,7 @@ class IngestControllerTest extends \Tests\TestCase
                 'msg' => 'failed with Bearer eyJhbGciOiJIUzI1NiJ9.abc+/def==',
                 'leak' => 'request failed: Bearer abcdefgh',
                 'prose' => 'the bearer was a friend',
+                'shortProse' => 'request failed: Bearer token',
                 'count' => 3,
             ],
             'user_payload' => ['id' => 1, 'email' => 'a@b.c', 'token' => 't'],
@@ -185,6 +186,7 @@ class IngestControllerTest extends \Tests\TestCase
         $this->assertSame('failed with Bearer [REDACTED]', $report->data['msg']);
         $this->assertSame('request failed: Bearer [REDACTED]', $report->data['leak']);
         $this->assertSame('the bearer was a friend', $report->data['prose']);
+        $this->assertSame('request failed: Bearer token', $report->data['shortProse']);
         $this->assertSame(3, $report->data['count']);
 
         $this->assertSame('[REDACTED]', $report->user_payload['token']);

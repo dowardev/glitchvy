@@ -115,7 +115,10 @@ field names such as `password`, `secret`, `token` and `api_key` are redacted
 anywhere in the tree, credential headers (`cookie`, `authorization`,
 `set-cookie`, `x-api-key`, `x-csrf-token`) are redacted inside a `headers`
 object, and credential-shaped `Bearer <token>` runs inside strings are
-redacted. The SDK's client-side scrubber stays the first layer; this one is
+redacted. A purely alphabetic run counts as a credential from 8 characters
+on (`Bearer abcdefgh`), while a shorter word stays readable (`Bearer token`);
+the SDK applies the same rule, so client and server do not disagree. The
+SDK's client-side scrubber stays the first layer; this one is
 the backstop.
 
 ### Admin (Sanctum)

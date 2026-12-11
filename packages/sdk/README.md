@@ -142,7 +142,7 @@ By default, the following are always redacted (you don't need to configure them)
 
 - Credential headers inside any `headers` object of the tree (`context.data.headers`, `context.data.request.headers`, …): `cookie`, `authorization`, `set-cookie`, `x-api-key`, `x-csrf-token`. The SDK's own outbound headers are never touched.
 - Field names (case-insensitive, anywhere in the tree): `password`, `passwd`, `secret`, `token`, `api_key`, `apikey`, `api-key`, `access_token`, `refresh_token`, `credit_card`, `creditcard`, `card_number`, `cardnumber`, `cvv`, `ssn`, `tax_id`.
-- `Bearer <token>` in `string` fields, when the run after the keyword looks like a credential: at least 16 characters, or containing a digit or one of `-._~+/=`. It is also redacted when the string is exactly a header value (`Bearer abc`), when a credential header label precedes it (`Authorization: Bearer abc`), or when the run is quoted (`"Bearer abc"`). Ordinary prose such as `the bearer was a friend` is left alone.
+- `Bearer <token>` in `string` fields, when the run after the keyword looks like a credential: at least 16 characters, or containing a digit or one of `-._~+/=`. A purely alphabetic run counts as a credential from 8 characters on (`Bearer abcdefgh`), while a shorter word stays readable (`Bearer token`); a list of prose words keeps the longer ones readable too (`Bearer authentication failed`). It is also redacted when the string is exactly a header value (`Bearer abc`), when a credential header label precedes it (`Authorization: Bearer abc`), or when the run is quoted (`"Bearer abc"`). Ordinary prose such as `the bearer was a friend` is left alone.
 
 Configured rules look like:
 
