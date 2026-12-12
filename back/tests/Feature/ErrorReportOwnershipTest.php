@@ -1,6 +1,6 @@
 <?php
 // SPDX-License-Identifier: AGPL-3.0-only
-// SPDX-FileCopyrightText: 2024 DowarDev
+// SPDX-FileCopyrightText: 2026 DowarDev
 
 namespace Tests\Feature;
 
