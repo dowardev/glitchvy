@@ -190,4 +190,4 @@ GET    /api/glitchvy/errors/{id}/screenshot # Screenshot download
 
 ## License
 
-MIT
+AGPL-3.0-only, same as the rest of the repository. See [LICENSE](../LICENSE).
