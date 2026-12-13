@@ -140,9 +140,9 @@ interface ScrubRules {
 
 By default, the following are always redacted (you don't need to configure them):
 
-- Headers: `cookie`, `authorization`, `set-cookie`, `x-api-key`, `x-csrf-token`.
-- Field names (case-insensitive): `password`, `passwd`, `secret`, `token`, `api_key`, `apikey`, `credit_card`, `creditcard`, `card_number`, `cvv`, `ssn`, `tax_id`.
-- Anything matching `/Bearer\s+[A-Za-z0-9._-]+/gi` in `string` fields.
+- Credential headers inside any `headers` object of the tree (`context.data.headers`, `context.data.request.headers`, …): `cookie`, `authorization`, `set-cookie`, `x-api-key`, `x-csrf-token`. The SDK's own outbound headers are never touched.
+- Field names (case-insensitive, anywhere in the tree): `password`, `passwd`, `secret`, `token`, `api_key`, `apikey`, `api-key`, `access_token`, `refresh_token`, `credit_card`, `creditcard`, `card_number`, `cardnumber`, `cvv`, `ssn`, `tax_id`.
+- `Bearer <token>` in `string` fields, when the run after the keyword looks like a credential: at least 16 characters, or containing a digit or one of `-._~+/=`. A purely alphabetic run counts as a credential from 8 characters on (`Bearer abcdefgh`), while a shorter word stays readable (`Bearer token`); a list of prose words keeps the longer ones readable too (`Bearer authentication failed`). The closing delimiters and the sentence punctuation are set apart before the shape is judged and put back after the mask, so `request failed (Bearer abcdefgh)` becomes `request failed (Bearer [REDACTED])`. It is also redacted when the string is exactly a header value (`Bearer abc`), when a credential header label precedes it (`Authorization: Bearer abc`), or when the run is quoted (`"Bearer abc"`). Ordinary prose such as `the bearer was a friend` is left alone.
 
 Configured rules look like:
 
@@ -158,6 +158,8 @@ Given input `{ entry: { name: 'foo' }, balance: 100 }`, the output is `{ entry: 
 ## Failure semantics
 
 - `reportError(...)` **never throws**. A failing POST retries with exponential backoff; after the budget is exhausted, the event is persisted in the IndexedDB queue and the SDK keeps trying on the browser `online` event.
+- A queued event is removed from the queue only once the backend accepted it, so closing the tab mid-flush does not lose it.
+- A `4xx` the backend will never accept (a `422`, a `400`, a `401`) is a permanent rejection: the event is dropped instead of being retried forever. `429`, `408` and `425` stay retryable.
 - The SDK does **not** modify your original error object.
 
 ## Browser support

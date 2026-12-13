@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- The credential headers a consumer puts in `context.data.headers` (`cookie`, `authorization`, `set-cookie`, `x-api-key`, `x-csrf-token`) were stored verbatim: the header scrubbing rules existed but nothing called them. The scrubber now applies them to any header bag in the tree (`data.headers`, `data.request.headers`, …), on top of the generic key rules. The SDK's own outbound auth header is built separately and is never touched.
+- The bearer pattern redacted any word after `Bearer`, so ordinary prose such as `the bearer was a friend` became `the bearer [REDACTED] a friend`. Only credential-shaped runs are redacted now: a run of at least 16 characters, or one carrying a digit or a token symbol (`-._~+/=`), a string that is exactly a header value (`Bearer abc`), a run that follows a credential header label (`Authorization: Bearer abc`), and a quoted run (`"Bearer abc"`). JWTs, base64 padding and quoted fragments keep being redacted.
+- A purely alphabetic bearer run was not redacted at all: `Bearer abcdefgh` was stored verbatim, because a real token can be eight lowercase letters long and the old rule only caught runs of 16 characters or more. A purely alphabetic run now counts as a credential from 8 characters on, while a shorter word stays readable (`Bearer token`, `the bearer xyzzy failed`) and a list of prose words keeps the longer ones readable (`Bearer authentication failed`).
+- A bearer credential followed by a closing delimiter was not redacted: in `request failed (Bearer abcdefgh)` the run is `abcdefgh)`, the closing parenthesis broke the token shape and the credential was stored verbatim. The closing delimiters and the sentence punctuation are now set apart before the shape is judged and put back after the mask, so the text keeps its structure (`request failed (Bearer [REDACTED])`).
+- The queue flush deleted every queued event before attempting delivery and put the failures back afterwards, so closing the tab or crashing in the middle of a flush lost the events that were dequeued but not yet re-queued. The flush now reads the queue without deleting and removes an event only after the backend accepted it; undelivered events simply stay queued.
+- A payload the backend permanently rejects (a `422`, a `400`, a `401`) was re-queued and retried on every flush, forever, until the queue reached `maxQueueSize` and started dropping new events. A `4xx` outside the retryable set (`408`, `425`, `429`) is a permanent rejection now: the event is dropped instead of being persisted (the internal `send()` reports `dropped`), and the flush removes the queued event.
+
+### Changed
+
+- `flush()` drains the queue without deleting first, so an event that is still being delivered survives a crash. `flushQueue()` (internal) now reports `{ sent, requeued, dropped }` instead of `{ sent, requeued }`.
+
 ## [0.2.0] - 2026-11-08
 
 > Hardening of `0.1.0` before it takes real traffic, tracked in [issue #6](https://gitlab.com/dowardev/glitchvy/-/issues/6).

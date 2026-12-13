@@ -6,6 +6,7 @@ namespace App\Http\Controllers;
 
 use App\Models\ErrorReport;
 use App\Rules\StringMap;
+use App\Support\PayloadScrubber;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Str;
@@ -61,6 +62,16 @@ class IngestController extends Controller
         // event_id, so the retry path is the one that matters.
         if (empty($validated['event_id'])) {
             $validated['event_id'] = (string) Str::uuid();
+        }
+
+        // Second PII layer: the free-form columns are stored scrubbed, so a
+        // client that does not use the SDK (or an SDK that missed a field)
+        // cannot store credentials verbatim. The SDK's own scrubber stays
+        // the first layer; this one mirrors its rules.
+        foreach (['data', 'user_payload', 'breadcrumbs'] as $column) {
+            if (array_key_exists($column, $validated) && $validated[$column] !== null) {
+                $validated[$column] = PayloadScrubber::scrub($validated[$column]);
+            }
         }
 
         $existing = ErrorReport::where('project_id', $project->id)

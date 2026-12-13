@@ -124,6 +124,40 @@ describe('buildEvent', () => {
     expect(data.balance).toBe(100);
   });
 
+  it('redacts credential headers carried in context.data.headers', () => {
+    const ctx = makeScrubCtx(BASE_CONFIG);
+    const ev = buildEvent(BASE_CONFIG, ctx, new Error('boom'), {
+      data: {
+        headers: {
+          Authorization: 'Bearer abc.def-ghi_123',
+          Cookie: 'session=abc',
+          'X-API-Key': 'k',
+          'X-CSRF-Token': 't',
+          'Set-Cookie': 'session=abc',
+          'X-Custom': 'ok',
+        },
+      },
+    }, 'error');
+    const data = ev.context.data as Record<string, unknown>;
+    expect(data.headers).toEqual({
+      Authorization: '[REDACTED]',
+      Cookie: '[REDACTED]',
+      'X-API-Key': '[REDACTED]',
+      'X-CSRF-Token': '[REDACTED]',
+      'Set-Cookie': '[REDACTED]',
+      'X-Custom': 'ok',
+    });
+  });
+
+  it('leaves a non-object context.data.headers untouched', () => {
+    const ctx = makeScrubCtx(BASE_CONFIG);
+    const ev = buildEvent(BASE_CONFIG, ctx, new Error('boom'), {
+      data: { headers: 'not-an-object' },
+    }, 'error');
+    const data = ev.context.data as Record<string, unknown>;
+    expect(data.headers).toBe('not-an-object');
+  });
+
   it('attaches user context + breadcrumb trail', () => {
     const state = getState();
     state.user = { userId: '42' };
@@ -240,12 +274,22 @@ describe('send', () => {
     expect(await queue.size()).toBe(1);
   });
 
-  it('returns "queued" for non-retryable 4xx', async () => {
-    const fetchMock = vi.fn().mockResolvedValue({ ok: false, status: 400 });
+  it('drops the event on a non-retryable 4xx instead of queueing it', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({ ok: false, status: 422 });
     vi.stubGlobal('fetch', fetchMock);
     const res = await send(makeEvent('a'), { ...BASE_CONFIG, maxRetries: 3, retryBaseMs: 1 });
-    expect(res).toBe('queued');
+    expect(res).toBe('dropped');
     expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(await queue.size()).toBe(0);
+  });
+
+  it('still queues a retryable 4xx (429)', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({ ok: false, status: 429 });
+    vi.stubGlobal('fetch', fetchMock);
+    const res = await send(makeEvent('a'), { ...BASE_CONFIG, maxRetries: 1, retryBaseMs: 1 });
+    expect(res).toBe('queued');
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(await queue.size()).toBe(1);
   });
 
   it('returns "queued" on network failure', async () => {
@@ -287,7 +331,7 @@ describe('flushQueue', () => {
     const fetchMock = vi.fn();
     vi.stubGlobal('fetch', fetchMock);
     const stats = await flushQueue(BASE_CONFIG);
-    expect(stats).toEqual({ sent: 0, requeued: 0 });
+    expect(stats).toEqual({ sent: 0, requeued: 0, dropped: 0 });
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
@@ -301,23 +345,41 @@ describe('flushQueue', () => {
     expect(stats.requeued).toBe(1);
   });
 
-  it('does not retry a queued event on a non-retryable status', async () => {
+  it('drops a queued event the backend permanently rejects', async () => {
     const fetchMock = vi.fn().mockResolvedValue({ ok: false, status: 400 });
     vi.stubGlobal('fetch', fetchMock);
     await queue.enqueue(makeEvent('a'));
-    await flushQueue({ ...BASE_CONFIG, maxRetries: 3, retryBaseMs: 1 });
+    const stats = await flushQueue({ ...BASE_CONFIG, maxRetries: 3, retryBaseMs: 1 });
     expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(stats).toEqual({ sent: 0, requeued: 0, dropped: 1 });
+    expect(await queue.size()).toBe(0);
   });
 
-  it('does not grow the queue past maxQueueSize when the backend keeps failing', async () => {
+  it('keeps an event in the queue until the delivery succeeds', async () => {
+    let sizeDuringRequest = -1;
+    const fetchMock = vi.fn().mockImplementation(async () => {
+      sizeDuringRequest = await queue.size();
+      return { ok: true, status: 200 };
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    await queue.enqueue(makeEvent('a'));
+    const stats = await flushQueue(BASE_CONFIG);
+    // The event is still stored while the request is in flight, so a crash
+    // or a closed tab mid-flush cannot lose it.
+    expect(sizeDuringRequest).toBe(1);
+    expect(stats).toEqual({ sent: 1, requeued: 0, dropped: 0 });
+    expect(await queue.size()).toBe(0);
+  });
+
+  it('keeps every undelivered event in the queue when the backend keeps failing', async () => {
     const fetchMock = vi.fn().mockRejectedValue(new Error('offline'));
     vi.stubGlobal('fetch', fetchMock);
     await queue.enqueue(makeEvent('a'));
     await queue.enqueue(makeEvent('b'));
     await queue.enqueue(makeEvent('c'));
     const stats = await flushQueue({ ...BASE_CONFIG, maxQueueSize: 1, maxRetries: 0 });
-    expect(stats.requeued).toBe(1);
-    expect(await queue.size()).toBe(1);
+    expect(stats).toEqual({ sent: 0, requeued: 3, dropped: 0 });
+    expect(await queue.size()).toBe(3);
   });
 
   it('stops at the flush time budget and puts the untouched events back', async () => {
