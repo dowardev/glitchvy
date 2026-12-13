@@ -1,0 +1,98 @@
+# REUSE metadata for the files that do not carry their own SPDX headers.
+#
+# The files with an SPDX header keep it: every annotation below uses
+# `precedence = "closest"`, so an annotation only fills the gap of a file
+# that has no annotation of its own.
+#
+# Everything in this repository is licensed under the AGPL-3.0-only of the
+# root LICENSE file, and the copyright line matches the one the source files
+# carry: `SPDX-FileCopyrightText: 2026 DowarDev`.
+
+version = 1
+SPDX-PackageName = "glitchvy"
+SPDX-PackageSupplier = "DowarDev"
+SPDX-PackageDownloadLocation = "https://github.com/dowardev/glitchvy"
+
+[[annotations]]
+path = "front/**"
+precedence = "closest"
+SPDX-FileCopyrightText = "2026 DowarDev"
+SPDX-License-Identifier = "AGPL-3.0-only"
+
+[[annotations]]
+path = "back/**"
+precedence = "closest"
+SPDX-FileCopyrightText = "2026 DowarDev"
+SPDX-License-Identifier = "AGPL-3.0-only"
+
+[[annotations]]
+path = "packages/**"
+precedence = "closest"
+SPDX-FileCopyrightText = "2026 DowarDev"
+SPDX-License-Identifier = "AGPL-3.0-only"
+
+[[annotations]]
+path = "examples/**"
+precedence = "closest"
+SPDX-FileCopyrightText = "2026 DowarDev"
+SPDX-License-Identifier = "AGPL-3.0-only"
+
+[[annotations]]
+path = "scripts/**"
+precedence = "closest"
+SPDX-FileCopyrightText = "2026 DowarDev"
+SPDX-License-Identifier = "AGPL-3.0-only"
+
+[[annotations]]
+path = ".github/**"
+precedence = "closest"
+SPDX-FileCopyrightText = "2026 DowarDev"
+SPDX-License-Identifier = "AGPL-3.0-only"
+
+[[annotations]]
+path = "*.md"
+precedence = "closest"
+SPDX-FileCopyrightText = "2026 DowarDev"
+SPDX-License-Identifier = "AGPL-3.0-only"
+
+[[annotations]]
+path = "*.json"
+precedence = "closest"
+SPDX-FileCopyrightText = "2026 DowarDev"
+SPDX-License-Identifier = "AGPL-3.0-only"
+
+[[annotations]]
+path = "*.toml"
+precedence = "closest"
+SPDX-FileCopyrightText = "2026 DowarDev"
+SPDX-License-Identifier = "AGPL-3.0-only"
+
+[[annotations]]
+path = "*.yaml"
+precedence = "closest"
+SPDX-FileCopyrightText = "2026 DowarDev"
+SPDX-License-Identifier = "AGPL-3.0-only"
+
+[[annotations]]
+path = "pnpm-lock.yaml"
+precedence = "closest"
+SPDX-FileCopyrightText = "2026 DowarDev"
+SPDX-License-Identifier = "AGPL-3.0-only"
+
+[[annotations]]
+path = ".editorconfig"
+precedence = "closest"
+SPDX-FileCopyrightText = "2026 DowarDev"
+SPDX-License-Identifier = "AGPL-3.0-only"
+
+[[annotations]]
+path = ".gitignore"
+precedence = "closest"
+SPDX-FileCopyrightText = "2026 DowarDev"
+SPDX-License-Identifier = "AGPL-3.0-only"
+
+[[annotations]]
+path = "LICENSE"
+precedence = "closest"
+SPDX-FileCopyrightText = "2026 DowarDev"
+SPDX-License-Identifier = "AGPL-3.0-only"
