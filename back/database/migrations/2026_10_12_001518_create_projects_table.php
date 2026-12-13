@@ -1,6 +1,6 @@
 <?php
 // SPDX-License-Identifier: AGPL-3.0-only
-// SPDX-FileCopyrightText: 2024 dowardev <dowardev@gmail.com>
+// SPDX-FileCopyrightText: 2026 DowarDev
 
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
