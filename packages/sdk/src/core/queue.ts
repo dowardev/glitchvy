@@ -6,8 +6,15 @@
  * here and flushed on the `online` event.
  *
  * Storage shape: a single object store `queue` keyed by `eventId`. Upsert on
- * enqueue — re-queuing the same event replaces the previous copy. The queue
- * is read without deleting (`peekAll`); removal is explicit (`remove`).
+ * enqueue — re-queuing the same event replaces the previous copy. A flush
+ * claims the events it is about to deliver (`claimPending`) and removes them
+ * once the backend accepted them (`remove`).
+ *
+ * A flush claims the events it is about to deliver (`claimPending`) so two
+ * overlapping flushes — two tabs of the same app, or a flush racing the
+ * `online` listener — never deliver the same event twice. The claim is a
+ * timestamp stored next to the event, so it expires on its own if the tab
+ * that took it dies mid-flush.
  *
  * Test env: `fake-indexeddb/auto` is loaded by `tests/setup.ts`.
  */
@@ -53,6 +60,15 @@ function txToPromise(tx: IDBTransaction): Promise<void> {
   });
 }
 
+/**
+ * A queued event plus the lease that keeps a concurrent flush from
+ * delivering it twice.
+ */
+export interface QueuedEvent extends ReportEvent {
+  /** Epoch ms when a flush claimed this event. Absent = free to claim. */
+  claimedAt?: number;
+}
+
 export async function enqueue(event: ReportEvent): Promise<void> {
   const db = await openDb();
   const tx = db.transaction(STORE_NAME, 'readwrite');
@@ -61,15 +77,56 @@ export async function enqueue(event: ReportEvent): Promise<void> {
 }
 
 /**
- * Read every queued event without removing it. The flush deletes an event
- * only once the backend accepted it, so a crash or a closed tab in the middle
- * of a flush cannot lose what was not delivered yet.
+ * Claim every queued event that no other flush holds and return them.
+ *
+ * The claim is written in the same transaction that reads the queue, so two
+ * flushes racing for the same event cannot both get it: the second one sees
+ * the claim of the first and skips the event. A claim older than `leaseMs`
+ * is considered expired — that is how an event claimed by a tab that died
+ * mid-flush becomes deliverable again.
  */
-export async function peekAll(): Promise<ReportEvent[]> {
+export async function claimPending(
+  leaseMs: number,
+  now: number = Date.now(),
+): Promise<QueuedEvent[]> {
   const db = await openDb();
-  const tx = db.transaction(STORE_NAME, 'readonly');
-  const req = tx.objectStore(STORE_NAME).getAll();
-  return reqToPromise<ReportEvent[]>(req);
+  const tx = db.transaction(STORE_NAME, 'readwrite');
+  const store = tx.objectStore(STORE_NAME);
+  const done = txToPromise(tx);
+  const claimed: QueuedEvent[] = [];
+
+  const req = store.getAll();
+  req.onsuccess = () => {
+    const events = req.result as QueuedEvent[];
+    for (const event of events) {
+      const claimedAt = event.claimedAt;
+      if (claimedAt !== undefined && now - claimedAt < leaseMs) continue;
+      const next: QueuedEvent = { ...event, claimedAt: now };
+      store.put(next);
+      claimed.push(next);
+    }
+  };
+
+  await done;
+  return claimed;
+}
+
+/** Release the claim of an event so the next flush can deliver it again. */
+export async function releaseClaim(eventId: string): Promise<void> {
+  const db = await openDb();
+  const tx = db.transaction(STORE_NAME, 'readwrite');
+  const store = tx.objectStore(STORE_NAME);
+  const done = txToPromise(tx);
+
+  const req = store.get(eventId);
+  req.onsuccess = () => {
+    const event = req.result as QueuedEvent | undefined;
+    if (!event || event.claimedAt === undefined) return;
+    const { claimedAt: _claimedAt, ...rest } = event;
+    store.put(rest as QueuedEvent);
+  };
+
+  await done;
 }
 
 export async function remove(eventId: string): Promise<void> {

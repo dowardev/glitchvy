@@ -382,6 +382,63 @@ describe('flushQueue', () => {
     expect(await queue.size()).toBe(3);
   });
 
+  it('delivers a queued event only once when two flushes overlap', async () => {
+    let open: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    const fetchMock = vi.fn().mockImplementation(async () => {
+      await gate;
+      return { ok: true, status: 200 };
+    });
+    vi.stubGlobal('fetch', fetchMock as Mock);
+    await queue.enqueue(makeEvent('a'));
+
+    const first = flushQueue(BASE_CONFIG);
+    const second = flushQueue(BASE_CONFIG);
+    open();
+    await Promise.all([first, second]);
+
+    // The two flushes share the same queued event: it must reach the backend
+    // once, not twice.
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(await queue.size()).toBe(0);
+  });
+
+  it('retries an undelivered event on the next flush', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValue({ ok: true, status: 200 });
+    vi.stubGlobal('fetch', fetchMock as Mock);
+    await queue.enqueue(makeEvent('a'));
+
+    const first = await flushQueue({ ...BASE_CONFIG, maxRetries: 0, retryBaseMs: 1 });
+    expect(first).toEqual({ sent: 0, requeued: 1, dropped: 0 });
+    expect(await queue.size()).toBe(1);
+
+    // The failed event must not stay claimed: the next flush has to pick it up.
+    const second = await flushQueue({ ...BASE_CONFIG, maxRetries: 0, retryBaseMs: 1 });
+    expect(second).toEqual({ sent: 1, requeued: 0, dropped: 0 });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(await queue.size()).toBe(0);
+  });
+
+  it('leaves an event claimed by another flush alone', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true, status: 200 });
+    vi.stubGlobal('fetch', fetchMock as Mock);
+    await queue.enqueue(makeEvent('a'));
+
+    // Another runtime (a second tab) already claimed the event.
+    const claimed = await queue.claimPending(60_000);
+    expect(claimed.map((e) => e.eventId)).toEqual(['a']);
+
+    const stats = await flushQueue(BASE_CONFIG);
+    expect(stats).toEqual({ sent: 0, requeued: 0, dropped: 0 });
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(await queue.size()).toBe(1);
+  });
+
   it('stops at the flush time budget and puts the untouched events back', async () => {
     __setFlushBudgetMs(20);
     try {

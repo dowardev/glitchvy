@@ -37,6 +37,17 @@ const FLUSH_TIME_BUDGET_MS = 30_000;
 /** Current flush budget. Mutable only through the test-only helper below. */
 let flushBudgetMs = FLUSH_TIME_BUDGET_MS;
 
+/**
+ * How long a flush keeps an event claimed.
+ *
+ * It has to outlive the whole flush budget: a claim that expires while the
+ * event is still being delivered would let another flush deliver it again.
+ */
+const FLUSH_LEASE_MS = FLUSH_TIME_BUDGET_MS * 2;
+
+/** The flush currently running in this runtime, if any. */
+let flushInFlight: Promise<{ sent: number; requeued: number; dropped: number }> | null = null;
+
 /** Test-only helper. Production code never calls this. */
 export function __setFlushBudgetMs(ms: number): void {
   flushBudgetMs = ms;
@@ -366,13 +377,30 @@ async function persist(event: ReportEvent, config: InitConfig): Promise<SendResu
  * The whole flush runs under a wall-clock budget
  * ({@link FLUSH_TIME_BUDGET_MS}). Events that could not be attempted before
  * the budget ran out stay queued and the flush resumes on the next one.
+ *
+ * Overlapping flushes never deliver the same event twice: a flush claims the
+ * events it is about to send ({@link queue.claimPending}) and releases the
+ * claim of every event it could not deliver.
  */
-export async function flushQueue(
+export function flushQueue(
   config: InitConfig,
 ): Promise<{ sent: number; requeued: number; dropped: number }> {
-  let events: ReportEvent[];
+  // One flush at a time per runtime. A second call joins the flush already
+  // running instead of starting a competing one over the same queue.
+  if (flushInFlight) return flushInFlight;
+  const run = runFlush(config).finally(() => {
+    if (flushInFlight === run) flushInFlight = null;
+  });
+  flushInFlight = run;
+  return run;
+}
+
+async function runFlush(
+  config: InitConfig,
+): Promise<{ sent: number; requeued: number; dropped: number }> {
+  let events: queue.QueuedEvent[];
   try {
-    events = await queue.peekAll();
+    events = await queue.claimPending(FLUSH_LEASE_MS);
   } catch {
     return { sent: 0, requeued: 0, dropped: 0 };
   }
@@ -389,14 +417,17 @@ export async function flushQueue(
     const event = events[i]!;
 
     if (Date.now() >= deadline) {
-      // Out of time: the remaining events stay in the queue untouched.
+      // Out of time: the remaining events stay in the queue untouched, so
+      // their claims have to be released for the next flush.
       requeued += events.length - i;
+      await releaseClaims(events.slice(i));
       break;
     }
 
     const outcome = await attemptSend(event, config, maxRetries, baseMs, deadline);
     if (outcome === 'keep') {
       requeued++;
+      await releaseClaim(event.eventId);
       continue;
     }
 
@@ -406,6 +437,7 @@ export async function flushQueue(
       // Still stored: the next flush sends it again and the backend
       // deduplicates on event_id (or rejects it again, and it is dropped).
       requeued++;
+      await releaseClaim(event.eventId);
       continue;
     }
 
@@ -414,6 +446,22 @@ export async function flushQueue(
   }
 
   return { sent, requeued, dropped };
+}
+
+/** Release the claim of an event that could not be delivered. */
+async function releaseClaim(eventId: string): Promise<void> {
+  try {
+    await queue.releaseClaim(eventId);
+  } catch {
+    // The claim expires on its own, so a failed release is not fatal.
+  }
+}
+
+/** Release the claims of every event a flush did not get to. */
+async function releaseClaims(events: queue.QueuedEvent[]): Promise<void> {
+  for (const event of events) {
+    await releaseClaim(event.eventId);
+  }
 }
 
 /** Build a {@link ScrubContext} from a config. */
