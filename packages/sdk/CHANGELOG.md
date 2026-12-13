@@ -15,10 +15,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A bearer credential followed by a closing delimiter was not redacted: in `request failed (Bearer abcdefgh)` the run is `abcdefgh)`, the closing parenthesis broke the token shape and the credential was stored verbatim. The closing delimiters and the sentence punctuation are now set apart before the shape is judged and put back after the mask, so the text keeps its structure (`request failed (Bearer [REDACTED])`).
 - The queue flush deleted every queued event before attempting delivery and put the failures back afterwards, so closing the tab or crashing in the middle of a flush lost the events that were dequeued but not yet re-queued. The flush now reads the queue without deleting and removes an event only after the backend accepted it; undelivered events simply stay queued.
 - A payload the backend permanently rejects (a `422`, a `400`, a `401`) was re-queued and retried on every flush, forever, until the queue reached `maxQueueSize` and started dropping new events. A `4xx` outside the retryable set (`408`, `425`, `429`) is a permanent rejection now: the event is dropped instead of being persisted (the internal `send()` reports `dropped`), and the flush removes the queued event.
+- Two overlapping flushes delivered the same queued event twice: the flush read the queue without reserving the events, so a second flush (another tab of the same app, or a flush racing the `online` listener) sent the event again and amplified the backend requests and the retries. A flush now claims the events it is about to deliver and releases the claim of every event it could not deliver, so an event reaches the backend once. A claim expires on its own when the tab that took it dies mid-flush. A claim belongs to the flush that took it, so a flush whose lease expired cannot release the claim a newer flush took over, and a flush that overlaps a running one waits for it and then drains the events queued meanwhile.
 
 ### Changed
 
 - `flush()` drains the queue without deleting first, so an event that is still being delivered survives a crash. `flushQueue()` (internal) now reports `{ sent, requeued, dropped }` instead of `{ sent, requeued }`.
+- `flushQueue()` (internal) claims the events it delivers instead of reading them without reserving them, and the read-without-reserving helper `peekAll()` (internal) is gone: the claim replaced it.
 
 ## [0.2.0] - 2026-11-08
 

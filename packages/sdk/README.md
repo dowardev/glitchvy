@@ -159,6 +159,8 @@ Given input `{ entry: { name: 'foo' }, balance: 100 }`, the output is `{ entry: 
 
 - `reportError(...)` **never throws**. A failing POST retries with exponential backoff; after the budget is exhausted, the event is persisted in the IndexedDB queue and the SDK keeps trying on the browser `online` event.
 - A queued event is removed from the queue only once the backend accepted it, so closing the tab mid-flush does not lose it.
+- Overlapping flushes never deliver the same event twice: a flush claims the events it is about to send and releases the claim of the ones it could not deliver, so a second tab of the same app (or a flush racing the `online` listener) does not send it again. A claim expires on its own if the tab that took it dies mid-flush.
+- A claim belongs to the flush that took it: a flush whose lease already expired cannot release the claim a newer flush took over, and a flush that overlaps a running one waits for it and then drains the events that were queued meanwhile.
 - A `4xx` the backend will never accept (a `422`, a `400`, a `401`) is a permanent rejection: the event is dropped instead of being retried forever. `429`, `408` and `425` stay retryable.
 - The SDK does **not** modify your original error object.
 
