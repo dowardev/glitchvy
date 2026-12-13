@@ -63,13 +63,28 @@ describe('queue (IndexedDB)', () => {
   it('releaseClaim frees the event for the next claim', async () => {
     await clear();
     await enqueue(makeEvent('a'));
-    await claimPending(60_000);
+    const claimed = await claimPending(60_000);
     expect(await claimPending(60_000)).toEqual([]);
 
-    await releaseClaim('a');
-    const claimed = await claimPending(60_000);
-    expect(claimed.map((e) => e.eventId)).toEqual(['a']);
+    await releaseClaim('a', claimed[0]!.claimToken);
+    const next = await claimPending(60_000);
+    expect(next.map((e) => e.eventId)).toEqual(['a']);
     expect(await size()).toBe(1);
+  });
+
+  it('releaseClaim of a stale owner keeps the newer claim', async () => {
+    await clear();
+    await enqueue(makeEvent('a'));
+    const stale = await claimPending(60_000);
+    const staleToken = stale[0]!.claimToken;
+
+    // The lease expired, so a second flush takes the event over.
+    const takeover = await claimPending(60_000, Date.now() + 120_000);
+    expect(takeover.map((e) => e.eventId)).toEqual(['a']);
+
+    // The stale holder releases its claim: the newer claim must survive.
+    await releaseClaim('a', staleToken);
+    expect(await claimPending(60_000)).toEqual([]);
   });
 
   it('remove() drops a single event by id', async () => {

@@ -386,8 +386,16 @@ export function flushQueue(
   config: InitConfig,
 ): Promise<{ sent: number; requeued: number; dropped: number }> {
   // One flush at a time per runtime. A second call joins the flush already
-  // running instead of starting a competing one over the same queue.
-  if (flushInFlight) return flushInFlight;
+  // running and then runs a flush of its own afterwards, so events enqueued
+  // while the first flush was in flight are delivered instead of stranded —
+  // and the caller gets the statistics of the flush that carried its events.
+  if (flushInFlight) {
+    const joined = flushInFlight;
+    return joined.then(
+      () => flushQueue(config),
+      () => flushQueue(config),
+    );
+  }
   const run = runFlush(config).finally(() => {
     if (flushInFlight === run) flushInFlight = null;
   });
@@ -427,7 +435,7 @@ async function runFlush(
     const outcome = await attemptSend(event, config, maxRetries, baseMs, deadline);
     if (outcome === 'keep') {
       requeued++;
-      await releaseClaim(event.eventId);
+      await releaseClaim(event);
       continue;
     }
 
@@ -437,7 +445,7 @@ async function runFlush(
       // Still stored: the next flush sends it again and the backend
       // deduplicates on event_id (or rejects it again, and it is dropped).
       requeued++;
-      await releaseClaim(event.eventId);
+      await releaseClaim(event);
       continue;
     }
 
@@ -449,9 +457,9 @@ async function runFlush(
 }
 
 /** Release the claim of an event that could not be delivered. */
-async function releaseClaim(eventId: string): Promise<void> {
+async function releaseClaim(event: queue.QueuedEvent): Promise<void> {
   try {
-    await queue.releaseClaim(eventId);
+    await queue.releaseClaim(event.eventId, event.claimToken);
   } catch {
     // The claim expires on its own, so a failed release is not fatal.
   }
@@ -460,7 +468,7 @@ async function releaseClaim(eventId: string): Promise<void> {
 /** Release the claims of every event a flush did not get to. */
 async function releaseClaims(events: queue.QueuedEvent[]): Promise<void> {
   for (const event of events) {
-    await releaseClaim(event.eventId);
+    await releaseClaim(event);
   }
 }
 

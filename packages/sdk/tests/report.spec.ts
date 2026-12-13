@@ -405,6 +405,31 @@ describe('flushQueue', () => {
     expect(await queue.size()).toBe(0);
   });
 
+  it('flushes an event enqueued while another flush is running', async () => {
+    let open: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    const fetchMock = vi.fn().mockImplementation(async () => {
+      await gate;
+      return { ok: true, status: 200 };
+    });
+    vi.stubGlobal('fetch', fetchMock as Mock);
+    await queue.enqueue(makeEvent('a'));
+
+    const first = flushQueue(BASE_CONFIG);
+    // Wait until the first flush is delivering 'a'.
+    while (fetchMock.mock.calls.length === 0) await new Promise((r) => setTimeout(r, 1));
+    await queue.enqueue(makeEvent('b'));
+    const second = flushQueue(BASE_CONFIG);
+    open();
+    await Promise.all([first, second]);
+
+    // The event enqueued during the first flush must be delivered too.
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(await queue.size()).toBe(0);
+  });
+
   it('retries an undelivered event on the next flush', async () => {
     const fetchMock = vi
       .fn()

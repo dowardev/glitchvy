@@ -67,6 +67,8 @@ function txToPromise(tx: IDBTransaction): Promise<void> {
 export interface QueuedEvent extends ReportEvent {
   /** Epoch ms when a flush claimed this event. Absent = free to claim. */
   claimedAt?: number;
+  /** Token of the flush that owns the claim. Absent = free to claim. */
+  claimToken?: string;
 }
 
 export async function enqueue(event: ReportEvent): Promise<void> {
@@ -85,10 +87,18 @@ export async function enqueue(event: ReportEvent): Promise<void> {
  * is considered expired — that is how an event claimed by a tab that died
  * mid-flush becomes deliverable again.
  */
+/** Token that identifies the flush that owns a claim. */
+function newClaimToken(): string {
+  const webCrypto = globalThis.crypto;
+  if (typeof webCrypto?.randomUUID === 'function') return webCrypto.randomUUID();
+  return `claim-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+}
+
 export async function claimPending(
   leaseMs: number,
   now: number = Date.now(),
 ): Promise<QueuedEvent[]> {
+  const claimToken = newClaimToken();
   const db = await openDb();
   const tx = db.transaction(STORE_NAME, 'readwrite');
   const store = tx.objectStore(STORE_NAME);
@@ -101,7 +111,7 @@ export async function claimPending(
     for (const event of events) {
       const claimedAt = event.claimedAt;
       if (claimedAt !== undefined && now - claimedAt < leaseMs) continue;
-      const next: QueuedEvent = { ...event, claimedAt: now };
+      const next: QueuedEvent = { ...event, claimedAt: now, claimToken };
       store.put(next);
       claimed.push(next);
     }
@@ -111,8 +121,14 @@ export async function claimPending(
   return claimed;
 }
 
-/** Release the claim of an event so the next flush can deliver it again. */
-export async function releaseClaim(eventId: string): Promise<void> {
+/**
+ * Release the claim of an event so the next flush can deliver it again.
+ *
+ * Only the flush that owns the claim can release it: a flush whose lease
+ * expired must not clear the claim a newer flush took over, or both would
+ * deliver the same event.
+ */
+export async function releaseClaim(eventId: string, claimToken?: string): Promise<void> {
   const db = await openDb();
   const tx = db.transaction(STORE_NAME, 'readwrite');
   const store = tx.objectStore(STORE_NAME);
@@ -122,7 +138,8 @@ export async function releaseClaim(eventId: string): Promise<void> {
   req.onsuccess = () => {
     const event = req.result as QueuedEvent | undefined;
     if (!event || event.claimedAt === undefined) return;
-    const { claimedAt: _claimedAt, ...rest } = event;
+    if (event.claimToken !== claimToken) return;
+    const { claimedAt: _claimedAt, claimToken: _claimToken, ...rest } = event;
     store.put(rest as QueuedEvent);
   };
 
