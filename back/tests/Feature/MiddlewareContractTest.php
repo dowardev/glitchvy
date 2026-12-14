@@ -10,6 +10,7 @@ use Illuminate\Contracts\Http\Kernel;
 use Illuminate\Foundation\Http\Middleware\HandlePrecognitiveRequests;
 use Illuminate\Routing\Middleware\ThrottleRequests;
 use Laravel\Sanctum\Http\Middleware\EnsureFrontendRequestsAreStateful;
+use PHPUnit\Framework\AssertionFailedError;
 use Tests\TestCase;
 
 /**
@@ -49,6 +50,53 @@ class MiddlewareContractTest extends TestCase
             $method->invoke($middleware),
             fn ($item) => is_string($item),
         ));
+    }
+
+    /**
+     * The position of a middleware in the effective priority list.
+     *
+     * A middleware that is not in the list has no position: the lookup
+     * returns false, and comparing against it would read the missing
+     * middleware as the first one of the list and let the ordering
+     * assertions pass.
+     *
+     * @param  array<int, string>  $priority
+     */
+    private function positionOf(array $priority, string $middleware): int
+    {
+        $position = array_search($middleware, $priority, true);
+
+        $this->assertNotFalse(
+            $position,
+            "The middleware {$middleware} is missing from the middleware priority list",
+        );
+
+        return $position;
+    }
+
+    /**
+     * The ordering the rules in back/bootstrap/app.php have to keep.
+     *
+     * @param  array<int, string>  $priority
+     */
+    private function assertPriorityOrder(array $priority): void
+    {
+        // 1. The project API key authentication runs before the ingest
+        //    throttle, so the per project limiter can read the "project"
+        //    attribute the middleware resolves.
+        $this->assertLessThan(
+            $this->positionOf($priority, ThrottleRequests::class),
+            $this->positionOf($priority, AuthenticateProjectApiKey::class),
+            'The project API key authentication must run before the ingest throttle',
+        );
+
+        // 2. The first party throttle runs before the stateful
+        //    middleware, so a refused request never opens a session.
+        $this->assertLessThan(
+            $this->positionOf($priority, EnsureFrontendRequestsAreStateful::class),
+            $this->positionOf($priority, ThrottleFirstPartyRequests::class),
+            'The first party throttle must run before the stateful middleware',
+        );
     }
 
     /**
@@ -104,24 +152,42 @@ class MiddlewareContractTest extends TestCase
             );
         }
 
-        $position = fn (string $middleware): int => array_search($middleware, $priority, true);
+        // The two rules that pin the order of the custom middleware only
+        // apply while the custom middleware itself is in the list.
+        foreach ([
+            AuthenticateProjectApiKey::class,
+            ThrottleFirstPartyRequests::class,
+        ] as $middleware) {
+            $this->assertContains(
+                $middleware,
+                $priority,
+                "The middleware {$middleware} is missing from the middleware priority list",
+            );
+        }
 
         // 1. The project API key authentication runs before the ingest
         //    throttle, so the per project limiter can read the "project"
         //    attribute the middleware resolves.
-        $this->assertLessThan(
-            $position(ThrottleRequests::class),
-            $position(AuthenticateProjectApiKey::class),
-            'The project API key authentication must run before the ingest throttle',
-        );
+        $this->assertPriorityOrder($priority);
+    }
 
-        // 2. The first party throttle runs before the stateful
-        //    middleware, so a refused request never opens a session.
-        $this->assertLessThan(
-            $position(EnsureFrontendRequestsAreStateful::class),
-            $position(ThrottleFirstPartyRequests::class),
-            'The first party throttle must run before the stateful middleware',
-        );
+    public function test_the_priority_position_lookup_rejects_a_missing_middleware(): void
+    {
+        $this->expectException(AssertionFailedError::class);
+
+        $this->positionOf($this->priorityList(), 'App\\Http\\Middleware\\NotInThePriorityList');
+    }
+
+    public function test_the_ordering_check_rejects_a_list_without_the_custom_middleware(): void
+    {
+        $priority = array_values(array_filter(
+            $this->priorityList(),
+            fn (string $middleware): bool => $middleware !== AuthenticateProjectApiKey::class,
+        ));
+
+        $this->expectException(AssertionFailedError::class);
+
+        $this->assertPriorityOrder($priority);
     }
 
     public function test_the_stateful_middleware_injects_the_web_stack(): void
