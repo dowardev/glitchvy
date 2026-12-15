@@ -42,7 +42,7 @@ class CsrfCookieRateLimitTest extends \Tests\TestCase
 
         // The throttle runs before the session is started, so a refused
         // request leaves no session record behind.
-        $this->assertNull($this->cookieNamed($refused, 'laravel_session'));
+        $this->assertNull($this->cookieNamed($refused, config('session.cookie')));
     }
 
     public function test_csrf_cookie_endpoint_is_reachable_for_a_first_party_request(): void

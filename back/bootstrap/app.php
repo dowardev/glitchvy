@@ -1,9 +1,14 @@
 <?php
 
+use App\Http\Middleware\AuthenticateProjectApiKey;
+use App\Http\Middleware\ThrottleFirstPartyRequests;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
+use Illuminate\Foundation\Http\Middleware\HandlePrecognitiveRequests;
 use Illuminate\Http\Request;
+use Illuminate\Routing\Middleware\ThrottleRequests;
+use Laravel\Sanctum\Http\Middleware\EnsureFrontendRequestsAreStateful;
 
 return Application::configure(basePath: dirname(__DIR__))
     ->withRouting(
@@ -15,6 +20,31 @@ return Application::configure(basePath: dirname(__DIR__))
     ->withMiddleware(function (Middleware $middleware): void {
         // The stateful stack is applied per route (see routes/api.php),
         // after the throttle that must run before a session is started.
+        //
+        // The order the routes declare their middleware in is NOT the
+        // order they run in: Illuminate\Routing\SortedMiddleware reorders
+        // the stack using the global middleware priority list. These
+        // three rules pin the two invariants the routes depend on:
+        //
+        // 1. AuthenticateProjectApiKey runs BEFORE the ingest throttle,
+        //    so the per-project limiter can read the "project" attribute
+        //    the middleware resolves.
+        // 2. ThrottleFirstPartyRequests runs BEFORE
+        //    EnsureFrontendRequestsAreStateful, which injects the Sanctum
+        //    web stack (EncryptCookies, AddQueuedCookiesToResponse,
+        //    StartSession, VerifyCsrfToken): a refused request must not
+        //    open a session.
+        // 3. EnsureFrontendRequestsAreStateful is registered in the list
+        //    before Sanctum prepends it, so that prepend becomes a no-op
+        //    and the order above survives.
+        //
+        // Argument order of prependToPriorityList($before, $prepend):
+        // Laravel positions the SECOND argument ($prepend) BEFORE the first
+        // one ($before) in the global priority list, and that list is the
+        // order in which the middleware stack actually runs.
+        $middleware->prependToPriorityList(HandlePrecognitiveRequests::class, EnsureFrontendRequestsAreStateful::class);
+        $middleware->prependToPriorityList(EnsureFrontendRequestsAreStateful::class, ThrottleFirstPartyRequests::class);
+        $middleware->prependToPriorityList(ThrottleRequests::class, AuthenticateProjectApiKey::class);
     })
     ->withExceptions(function (Exceptions $exceptions): void {
         $exceptions->shouldRenderJsonWhen(

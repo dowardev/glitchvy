@@ -66,7 +66,7 @@ class AdminSessionAuthTest extends \Tests\TestCase
         $cookies = $loginResponse->headers->getCookies();
         $sessionCookie = null;
         foreach ($cookies as $cookie) {
-            if (str_starts_with($cookie->getName(), 'laravel_session')) {
+            if (str_starts_with($cookie->getName(), config('session.cookie'))) {
                 $sessionCookie = $cookie;
                 break;
             }
@@ -217,7 +217,7 @@ class AdminSessionAuthTest extends \Tests\TestCase
         $bootstrap->assertStatus(204);
 
         $xsrf = $this->cookieNamed($bootstrap, 'XSRF-TOKEN');
-        $session = $this->cookieNamed($bootstrap, 'laravel_session');
+        $session = $this->cookieNamed($bootstrap, config('session.cookie'));
         $this->assertNotNull($xsrf, 'XSRF-TOKEN cookie should be set');
         $this->assertNotNull($session, 'session cookie should be set');
 
@@ -339,7 +339,7 @@ class AdminSessionAuthTest extends \Tests\TestCase
         ]);
         $loginResponse->assertStatus(200);
 
-        $sessionCookie = $this->cookieNamed($loginResponse, 'laravel_session');
+        $sessionCookie = $this->cookieNamed($loginResponse, config('session.cookie'));
         $this->assertNotNull($sessionCookie);
 
         // Logout with session cookie (include Referer for first-party detection)
@@ -355,7 +355,7 @@ class AdminSessionAuthTest extends \Tests\TestCase
         // instance is shared by every request of the test, so the
         // authenticated user would leak into it.)
         $this->assertNull(auth()->guard('web')->user());
-        $newSession = $this->cookieNamed($logoutResponse, 'laravel_session');
+        $newSession = $this->cookieNamed($logoutResponse, config('session.cookie'));
         $this->assertNotNull($newSession);
         $this->assertNotSame($sessionCookie->getValue(), $newSession->getValue());
     }
