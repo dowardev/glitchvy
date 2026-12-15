@@ -28,6 +28,17 @@ class AdminSessionAuthTest extends \Tests\TestCase
         ], $headers);
     }
 
+    /**
+     * The session cookie of a response. The name has to match exactly: a
+     * looser match binds the session assertions to another cookie of the
+     * response (the XSRF token one) and they pass without proving
+     * anything about the session.
+     */
+    private function sessionCookie(\Illuminate\Testing\TestResponse $response): ?\Symfony\Component\HttpFoundation\Cookie
+    {
+        return $this->cookieNamed($response, (string) config('session.cookie'));
+    }
+
     public function test_spa_login_returns_user_with_null_token_and_sets_session_cookie(): void
     {
         Config::set('sanctum.stateful', ['localhost:8100']);
@@ -51,6 +62,31 @@ class AdminSessionAuthTest extends \Tests\TestCase
         );
     }
 
+    /**
+     * The session cookie lookup has to match the configured name exactly:
+     * a looser match binds the session assertion to another cookie of the
+     * response (the XSRF token one) and the check passes without proving
+     * anything about the session.
+     */
+    public function test_the_session_cookie_lookup_does_not_match_another_cookie(): void
+    {
+        Config::set('sanctum.stateful', ['localhost:8100']);
+
+        $response = $this->get('/api/glitchvy/csrf-cookie', [
+            'Referer' => 'http://localhost:8100/',
+        ]);
+        $response->assertStatus(204);
+
+        // The response carries more than one cookie, so a loose match has
+        // something else to bind to.
+        $this->assertNotNull($this->cookieNamed($response, 'XSRF-TOKEN'));
+        $this->assertNotNull($this->cookieNamed($response, config('session.cookie')));
+
+        // An empty configured name matches no cookie at all.
+        Config::set('session.cookie', '');
+        $this->assertNull($this->sessionCookie($response));
+    }
+
     public function test_spa_subsequent_request_with_cookie_is_authenticated(): void
     {
         Config::set('sanctum.stateful', ['localhost:8100']);
@@ -63,14 +99,7 @@ class AdminSessionAuthTest extends \Tests\TestCase
         ]);
         $loginResponse->assertStatus(200);
 
-        $cookies = $loginResponse->headers->getCookies();
-        $sessionCookie = null;
-        foreach ($cookies as $cookie) {
-            if (str_starts_with($cookie->getName(), config('session.cookie'))) {
-                $sessionCookie = $cookie;
-                break;
-            }
-        }
+        $sessionCookie = $this->sessionCookie($loginResponse);
         $this->assertNotNull($sessionCookie, 'Laravel session cookie should be set');
 
         // Make authenticated request with the session cookie
