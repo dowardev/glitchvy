@@ -49,6 +49,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The documented environment variables (`GLITCHVY_RETENTION_DAYS`, `GLITCHVY_STORAGE_DISK`, `GLITCHVY_RATE_LIMIT`) were read by no code, and the one that existed (`GLITCHVY_SCREENSHOT_DISK`) was undocumented. They now live in `config/glitchvy.php` and are listed in `.env.example`.
 - `glitchvy:prune` hardcoded `--days=30` and no scheduler entry existed. It now defaults to the configured retention days and runs daily.
 - The documented ingest payload showed `tags` as an array while the SDK and the dashboard use an object. The object map is the canonical shape: a list is now rejected with a clear message instead of being stored with numeric keys.
+- The per-project reporting quota did not apply. The limit on the ingestion endpoints ran before the project was identified by its API key, so the limiter had no project to count and every report was accepted. The quota is enforced now: a project that goes past `GLITCHVY_RATE_LIMIT` gets `429`, and the budget is counted per project as documented.
+- A browser request that the CSRF check turned down still opened a session, and the rejected answer carried a session cookie. A rejected request now leaves no session behind.
 
 **`glitchvy-admin`** (Vue 3 + Ionic)
 
