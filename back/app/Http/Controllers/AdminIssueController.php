@@ -109,7 +109,7 @@ class AdminIssueController extends Controller
      */
     public function updateStatus(Request $request, int $id)
     {
-        $issue = Issue::visibleTo($request->user())->findOrFail($id);
+        $issue = Issue::with('project')->visibleTo($request->user())->findOrFail($id);
 
         $validated = $request->validate([
             'status' => 'required|string|in:'.implode(',', Issue::STATUSES),
@@ -117,6 +117,9 @@ class AdminIssueController extends Controller
 
         $issue->update(['status' => $validated['status']]);
 
-        return response()->json(new IssueResource($issue->fresh()));
+        // `fresh()` drops the relations that were loaded, so the project
+        // is asked for again: the SPA replaces the issue of its list
+        // with this answer and the name of the project has to survive.
+        return response()->json(new IssueResource($issue->fresh(['project'])));
     }
 }

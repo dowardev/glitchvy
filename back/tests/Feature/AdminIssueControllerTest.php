@@ -241,6 +241,10 @@ class AdminIssueControllerTest extends \Tests\TestCase
         $response->assertStatus(200);
         $this->assertEquals('in_progress', $response->json('status'));
         $this->assertEquals('in_progress', $issue->fresh()->status);
+        // The project travels with the answer: the SPA replaces the
+        // issue of its list with it, and the name of the project has to
+        // survive that.
+        $this->assertEquals($project->id, $response->json('project.id'));
     }
 
     public function test_update_status_accepts_the_archived_status(): void
