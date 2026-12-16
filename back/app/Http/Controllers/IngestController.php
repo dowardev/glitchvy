@@ -6,13 +6,24 @@ namespace App\Http\Controllers;
 
 use App\Models\ErrorReport;
 use App\Rules\StringMap;
+use App\Support\IssueResolver;
 use App\Support\PayloadScrubber;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
 class IngestController extends Controller
 {
+    /**
+     * Create a new controller instance.
+     *
+     * The resolver groups the event into its issue, so the triage works
+     * on issues and not on a stream of events.
+     */
+    public function __construct(private readonly IssueResolver $issues)
+    {
+    }
     /**
      * Store a new error report.
      */
@@ -87,10 +98,19 @@ class IngestController extends Controller
         }
 
         try {
-            $errorReport = ErrorReport::create([
-                'project_id' => $project->id,
-                ...$validated,
-            ]);
+            // The event and the issue it belongs to are written in the
+            // same transaction: an event without its issue (or an issue
+            // without its event) would be a broken group.
+            $errorReport = DB::transaction(function () use ($project, $validated) {
+                $report = ErrorReport::create([
+                    'project_id' => $project->id,
+                    ...$validated,
+                ]);
+
+                $this->issues->resolve($project, $report);
+
+                return $report;
+            });
         } catch (UniqueConstraintViolationException) {
             // Two SDK instances both sent the same event_id in parallel
             // and both lost the existing-row check above. Re-read the

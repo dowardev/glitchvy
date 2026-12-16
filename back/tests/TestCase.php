@@ -4,6 +4,7 @@
 
 namespace Tests;
 
+use App\Console\Commands\BackfillIssuesCommand;
 use App\Console\Commands\CreateApiKeyCommand;
 use App\Console\Commands\CreateProjectCommand;
 use App\Console\Commands\PruneErrorsCommand;
@@ -26,6 +27,7 @@ abstract class TestCase extends OrchestraTestCase
             PruneErrorsCommand::class,
             CreateProjectCommand::class,
             CreateApiKeyCommand::class,
+            BackfillIssuesCommand::class,
         ]);
     }
 
