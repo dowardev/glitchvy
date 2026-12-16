@@ -5,6 +5,15 @@ export type Level = 'debug' | 'info' | 'warning' | 'error' | 'critical'
 
 export type Status = 'open' | 'in_progress' | 'resolved' | 'ignored'
 
+/**
+ * The status of an issue (the group of events). It is the status of an
+ * event plus `archived`: an issue can be archived, an event cannot.
+ */
+export type IssueStatus = Status | 'archived'
+
+/** The columns the issue list can be sorted by. */
+export type IssueSort = 'count' | 'users_affected' | 'first_seen_at' | 'last_seen_at'
+
 export interface ErrorReportSummary {
   id: number
   project_id: number
@@ -15,6 +24,17 @@ export interface ErrorReportSummary {
   count: number
   last_seen_at: string
   first_seen_at: string
+  /** The identifier of the event in the ingest payload. */
+  event_id?: string
+  /** The environment the event was reported from. */
+  environment?: string
+  /** The issue the event belongs to, when it was grouped. */
+  issue_id?: number | null
+  /**
+   * The status of the issue the event belongs to. The detail endpoint
+   * loads the relation, the list leaves it null.
+   */
+  issue_status?: IssueStatus | null
 }
 
 export interface ErrorReportDetail extends ErrorReportSummary {
@@ -29,6 +49,53 @@ export interface CursorPage<T> {
   data: T[]
   next_cursor: string | null
   prev_cursor: string | null
+}
+
+/** The project a summary carries, when the relation was loaded. */
+export interface IssueProject {
+  id: number
+  name: string
+}
+
+/** An issue: the group of the events that share a fingerprint. */
+export interface IssueSummary {
+  id: number
+  project_id: number
+  project: IssueProject | null
+  fingerprint: string
+  title: string
+  level: Level
+  status: IssueStatus
+  /** The number of events of the group. */
+  count: number
+  /** The number of distinct users the group affected. */
+  users_affected: number
+  message: string
+  type: string
+  first_seen_at: string
+  last_seen_at: string
+  last_error_report_id: number | null
+  created_at: string
+  updated_at: string
+}
+
+/** The detail of an issue: the group plus its latest events. */
+export interface IssueDetail extends IssueSummary {
+  /** The latest events of the group, newest first. */
+  events: ErrorReportDetail[]
+  /** True when the group holds more events than the ones carried here. */
+  events_truncated: boolean
+}
+
+export interface IssueFilters {
+  level?: Level
+  status?: IssueStatus
+  search?: string
+  project_id?: number
+  sort?: IssueSort
+  cursor?: string
+  /** Page size sent as `per_page`, the parameter the API reads. */
+  per_page?: number
 }
 
 export interface ErrorFilters {

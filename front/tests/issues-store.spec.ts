@@ -1,0 +1,222 @@
+// SPDX-FileCopyrightText: 2026 DowarDev
+// SPDX-License-Identifier: AGPL-3.0-only
+
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { setActivePinia, createPinia } from 'pinia'
+
+vi.mock('@/api/client', () => ({
+  api: {
+    listIssues: vi.fn(),
+    getIssue: vi.fn(),
+    updateIssueStatus: vi.fn(),
+  },
+  isGlitchvyApiError: vi.fn((err: unknown) => err instanceof Error && 'status' in err),
+  GlitchvyApiError: class extends Error {
+    constructor(public status: number, public code: string, message: string) {
+      super(message)
+      this.name = 'GlitchvyApiError'
+    }
+  },
+}))
+
+vi.mock('@/stores/auth', () => ({
+  useAuthStore: () => ({ user: { id: 1 } }),
+}))
+
+import { api } from '@/api/client'
+import { useIssuesStore } from '@/stores/issues'
+import type { IssueSummary } from '@/types'
+
+function makeIssue(overrides: Partial<IssueSummary> = {}): IssueSummary {
+  return {
+    id: 1,
+    project_id: 1,
+    project: { id: 1, name: 'Glitchvy' },
+    fingerprint: 'TypeError:app/Http/Controllers/HomeController@index',
+    title: 'TypeError: Undefined variable $foo',
+    level: 'error',
+    status: 'open',
+    count: 5,
+    users_affected: 3,
+    message: 'Undefined variable $foo',
+    type: 'TypeError',
+    first_seen_at: '2026-12-01T10:00:00+00:00',
+    last_seen_at: '2026-12-02T10:00:00+00:00',
+    last_error_report_id: 9,
+    created_at: '2026-12-01T10:00:00+00:00',
+    updated_at: '2026-12-02T10:00:00+00:00',
+    ...overrides,
+  }
+}
+
+describe('issues store', () => {
+  let issuesStore: ReturnType<typeof useIssuesStore>
+
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    issuesStore = useIssuesStore()
+    vi.resetAllMocks()
+  })
+
+  afterEach(() => {
+    vi.clearAllMocks()
+  })
+
+  it('initializes with empty state', () => {
+    expect(issuesStore.list).toEqual([])
+    expect(issuesStore.nextCursor).toBeNull()
+    expect(issuesStore.prevCursor).toBeNull()
+    expect(issuesStore.filters).toEqual({})
+    expect(issuesStore.detail).toBeNull()
+    expect(issuesStore.loading).toBe(false)
+    expect(issuesStore.detailLoading).toBe(false)
+    expect(issuesStore.error).toBeNull()
+  })
+
+  it('fetches page successfully and keeps the cursors', async () => {
+    const issue = makeIssue()
+    const mockResponse = {
+      data: [issue],
+      next_cursor: 'next123',
+      prev_cursor: 'prev123',
+    }
+    vi.mocked(api.listIssues).mockResolvedValueOnce(mockResponse)
+
+    await issuesStore.fetchPage()
+
+    expect(issuesStore.list).toEqual(mockResponse.data)
+    expect(issuesStore.nextCursor).toBe('next123')
+    expect(issuesStore.prevCursor).toBe('prev123')
+    expect(issuesStore.loading).toBe(false)
+    expect(issuesStore.error).toBeNull()
+  })
+
+  it('sends the cursor of the requested page', async () => {
+    vi.mocked(api.listIssues).mockResolvedValueOnce({ data: [], next_cursor: null, prev_cursor: null })
+
+    await issuesStore.fetchPage('cursor-2')
+
+    expect(api.listIssues).toHaveBeenCalledWith(
+      expect.objectContaining({ cursor: 'cursor-2' }),
+    )
+  })
+
+  it('applies filters, including the sort, when fetching', async () => {
+    vi.mocked(api.listIssues).mockResolvedValueOnce({ data: [], next_cursor: null, prev_cursor: null })
+
+    issuesStore.setFilters({ level: 'error', status: 'open', search: 'test', project_id: 1, sort: 'count' })
+    await issuesStore.fetchPage()
+
+    expect(api.listIssues).toHaveBeenCalledWith(
+      expect.objectContaining({
+        level: 'error',
+        status: 'open',
+        search: 'test',
+        project_id: 1,
+        sort: 'count',
+      })
+    )
+  })
+
+  it('handles fetch error', async () => {
+    const error = new Error('Network error')
+
+    vi.mocked(api.listIssues).mockRejectedValueOnce(error)
+
+    await expect(issuesStore.fetchPage()).rejects.toThrow()
+
+    expect(issuesStore.error).toBe('Error de conexión')
+    expect(issuesStore.loading).toBe(false)
+  })
+
+  it('loads the detail with its events', async () => {
+    const detail = {
+      ...makeIssue(),
+      events: [
+        {
+          id: 9,
+          project_id: 1,
+          event_id: 'evt-9',
+          environment: 'production',
+          level: 'error' as const,
+          message: 'Undefined variable $foo',
+          type: 'TypeError',
+          status: 'open' as const,
+          count: 1,
+          first_seen_at: '2026-12-02T10:00:00+00:00',
+          last_seen_at: '2026-12-02T10:00:00+00:00',
+          stack_trace: 'stack trace',
+          breadcrumbs: [],
+          context: {},
+          tags: {},
+          screenshots: [],
+        },
+      ],
+      events_truncated: false,
+    }
+    vi.mocked(api.getIssue).mockResolvedValueOnce(detail)
+
+    await issuesStore.loadDetail(1)
+
+    expect(issuesStore.detail).toEqual(detail)
+    expect(issuesStore.detail?.events).toHaveLength(1)
+    expect(issuesStore.detailLoading).toBe(false)
+    expect(issuesStore.error).toBeNull()
+  })
+
+  it('handles detail error', async () => {
+    const error = new Error('Not found')
+
+    vi.mocked(api.getIssue).mockRejectedValueOnce(error)
+
+    await expect(issuesStore.loadDetail(1)).rejects.toThrow()
+
+    expect(issuesStore.error).toBe('Error al cargar el detalle')
+    expect(issuesStore.detailLoading).toBe(false)
+  })
+
+  it('updates the status of the issue in the store', async () => {
+    const issue = makeIssue()
+    issuesStore.list = [issue]
+    issuesStore.detail = { ...issue, events: [], events_truncated: false }
+
+    const updated = { ...issue, status: 'in_progress' as const }
+    vi.mocked(api.updateIssueStatus).mockResolvedValueOnce(updated)
+
+    await issuesStore.setStatus(1, 'in_progress')
+
+    expect(api.updateIssueStatus).toHaveBeenCalledWith(1, 'in_progress')
+    expect(issuesStore.list[0].status).toBe('in_progress')
+    expect(issuesStore.detail?.status).toBe('in_progress')
+    expect(issuesStore.error).toBeNull()
+  })
+
+  it('handles status update error', async () => {
+    const error = new Error('Failed to update')
+
+    vi.mocked(api.updateIssueStatus).mockRejectedValueOnce(error)
+
+    await expect(issuesStore.setStatus(1, 'resolved')).rejects.toThrow()
+
+    expect(issuesStore.error).toBe('Error al actualizar el estado')
+  })
+
+  it('setFilters merges partial filters', () => {
+    issuesStore.setFilters({ level: 'error' })
+    issuesStore.setFilters({ status: 'open' })
+
+    expect(issuesStore.filters).toEqual({ level: 'error', status: 'open' })
+  })
+
+  it('clearDetail resets detail', () => {
+    issuesStore.detail = { id: 1 } as any
+    issuesStore.clearDetail()
+    expect(issuesStore.detail).toBeNull()
+  })
+
+  it('clearError resets error', () => {
+    issuesStore.error = 'Some error'
+    issuesStore.clearError()
+    expect(issuesStore.error).toBeNull()
+  })
+})
