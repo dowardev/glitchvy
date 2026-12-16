@@ -104,19 +104,24 @@ front/
 │   ├── components/
 │   │   ├── ErrorListItem.vue  # Error card with badges
 │   │   ├── ErrorFilters.vue   # Filter controls (level, status, search)
+│   │   ├── IssueListItem.vue  # Issue card: count, affected users, last seen
+│   │   ├── IssueFilters.vue   # Filter controls (level, status, project, search, sort)
 │   │   ├── ScreenshotViewer.vue # Screenshot fetch + fullscreen modal
 │   │   ├── ProjectCreateModal.vue # Create project modal
 │   │   └── ApiKeyCreateModal.vue  # Create API key modal with plaintext display
 │   ├── stores/
 │   │   ├── auth.ts            # Auth state (user, login, logout, fetchMe)
 │   │   ├── projects.ts        # Projects list, create, API keys
-│   │   └── errors.ts          # Errors list, detail, filters, pagination, status workflow
+│   │   ├── errors.ts          # Errors list, detail, filters, pagination, status workflow
+│   │   └── issues.ts          # Issues list, detail, filters, sort, pagination, status workflow
 │   ├── views/
 │   │   ├── LoginView.vue      # Email/password login → /projects
 │   │   ├── ProjectListView.vue # Project list + create modal + logout
-│   │   ├── ProjectDetailView.vue # Project info, API keys, errors tab
+│   │   ├── ProjectDetailView.vue # Project info, API keys, issues tab
 │   │   ├── ErrorListView.vue  # Error list with filters + pagination
-│   │   └── ErrorDetailView.vue # Stack trace, breadcrumbs, context, tags, screenshots, status workflow
+│   │   ├── ErrorDetailView.vue # Stack trace, breadcrumbs, context, tags, screenshots, status workflow
+│   │   ├── IssueListView.vue  # Issue list with filters, sort + pagination
+│   │   └── IssueDetailView.vue # Issue summary, status workflow, latest event expanded + older events
 │   ├── types.ts               # TypeScript types for API contracts
 │   ├── router/index.ts        # Routes + auth guard
 │   ├── main.ts                # App bootstrap (Pinia, IonicVue, Router)
@@ -127,6 +132,8 @@ front/
 │   ├── api.spec.ts            # API client tests
 │   ├── auth-store.spec.ts     # Auth store tests
 │   ├── errors-store.spec.ts   # Errors store tests
+│   ├── issues-store.spec.ts   # Issues store tests
+│   ├── issues-views.spec.ts   # Issue list, issue detail and event detail tests
 │   └── projects-store.spec.ts # Projects store tests
 ├── ionic.config.json          # Ionic project config
 ├── vite.config.ts             # Vite config + proxy + test config
@@ -155,6 +162,14 @@ front/
 - Detail view: stack trace, breadcrumbs, context, tags, screenshots
 - Status workflow: open → in_progress → resolved / ignored
 
+### Issue Triage
+- The project screen shows the **issues** of the project, not its raw events: the server groups the events that share a fingerprint, so the admin triages problems and not a stream of events.
+- Every issue shows its title, its level, the number of events it holds, the number of affected users and the last time it was seen.
+- The list is sortable by the number of events, by the number of affected users, by the first seen and by the last seen, and filterable by level, status, project and search.
+- The detail of an issue shows its fingerprint, its first and last time, and its events: the latest one is expanded (its stack trace and its context are visible without a click) and the older ones stay in an accordion.
+- The status workflow of an issue is its own (`open`, `in_progress`, `resolved`, `ignored`, `archived`); the detail of an event shows the status of the issue it belongs to next to the status of the event.
+- The raw event stream stays reachable at `/errors`: it is the list of everything that arrived, not the list of the problems.
+
 ### Projects & API Keys
 - Project CRUD
 - API key generation with one-time plaintext display
@@ -176,6 +191,9 @@ GET    /api/glitchvy/errors          # List errors (with filters)
 GET    /api/glitchvy/errors/{id}     # Error detail
 PATCH  /api/glitchvy/errors/{id}/status # Update status
 GET    /api/glitchvy/errors/{id}/screenshot # Screenshot download
+GET    /api/glitchvy/issues         # List issues (with filters and sort)
+GET    /api/glitchvy/issues/{id}    # Issue detail (with its latest events)
+PATCH  /api/glitchvy/issues/{id}/status # Update the status of an issue
 ```
 
 ## Ionic CLI vs Vite

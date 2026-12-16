@@ -6,6 +6,7 @@ Sentry-like error reporting SaaS server built with Laravel 13+. Multi-tenant, AP
 
 - **Multi-tenant**: Projects isolated by API keys
 - **Error ingestion**: REST API for error reports with rich metadata
+- **Issue grouping**: The events are grouped into issues on the server, with a fingerprint that survives a deploy, so the triage happens on problems and not on a stream of events
 - **Screenshot support**: Upload and serve error screenshots
 - **Admin API**: Sanctum-authenticated endpoints for project/key/error management
 - **CLI commands**: Project creation, API key generation, error pruning
@@ -178,6 +179,9 @@ sends a first-party origin can revoke its token instead of getting a `419`.
 | `GET` | `/api/glitchvy/errors/{id}` | Show error with screenshots |
 | `PATCH` | `/api/glitchvy/errors/{id}/status` | Update status (open/in_progress/resolved/ignored) |
 | `GET` | `/api/glitchvy/errors/{id}/screenshot` | Download screenshot |
+| `GET` | `/api/glitchvy/issues` | List issues (cursor paginated, filterable, sortable) |
+| `GET` | `/api/glitchvy/issues/{id}` | Show an issue with its latest events |
+| `PATCH` | `/api/glitchvy/issues/{id}/status` | Update the status of an issue (open/in_progress/resolved/ignored/archived) |
 | `GET` | `/api/projects` | List the projects of the authenticated admin |
 | `POST` | `/api/projects` | Create project (owned by the authenticated admin) |
 | `GET` | `/api/projects/{id}/api-keys` | List the API keys of a project |
@@ -203,9 +207,37 @@ listing holds only the reports of the projects the authenticated admin owns
 `404`, not a `403`, on the detail, the status update and the screenshot
 download.
 
+**Issue ownership:** the issue endpoints follow the same rule. An issue belongs
+to a project, so an issue of a project of another admin is a `404` on the list
+(it is simply not in it), on the detail and on the status update.
+
 **Query parameters for `/api/glitchvy/errors`:**
 - `environment`, `status`, `level`, `project_id`, `search`, `per_page` (`limit`
   is accepted as an alias)
+
+**Issue grouping:** every ingested event is resolved into an issue, inside the
+same transaction that writes the event. The key of the group is a fingerprint
+computed on the server from the error type and the normalized top frames of the
+stack trace: it survives a deploy (no line numbers, no timestamps, no addresses)
+and it does not depend on the client, so a consumer that does not use the SDK
+gets the same groups. An issue holds the number of events, the number of
+affected users (counted exactly, through a pivot of the distinct users), the
+level of the most severe event and the first and the last time it was seen.
+
+The events that already existed are grouped with:
+
+```bash
+php artisan glitchvy:backfill-issues
+```
+
+The command is idempotent: it rebuilds the counters of the issues it touches,
+so running it twice does not count the same event twice. It accepts `--project`
+to group the events of one project only and `--dry-run` to see how many events
+it would group.
+
+**Query parameters for `/api/glitchvy/issues`:**
+- `status`, `level`, `project_id`, `search`, `per_page`, and `sort` (`count`,
+  `users_affected`, `first_seen_at` or `last_seen_at`, which is the default)
 
 ## CLI Commands
 
@@ -223,6 +255,12 @@ php artisan glitchvy:prune --days=30 --dry-run
 
 # Actually prune (defaults to GLITCHVY_RETENTION_DAYS)
 php artisan glitchvy:prune
+
+# Group the existing error reports into issues (idempotent)
+php artisan glitchvy:backfill-issues
+
+# Only the events of one project (dry run)
+php artisan glitchvy:backfill-issues --project=my-app --dry-run
 ```
 
 The prune command is scheduled daily (`Schedule::command('glitchvy:prune')->daily()`),
