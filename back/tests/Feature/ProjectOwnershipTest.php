@@ -128,11 +128,19 @@ class ProjectOwnershipTest extends \Tests\TestCase
         // Roll the ownership column back, create a project without an
         // owner (the state of an installation that predates ownership)
         // and migrate again: the project belongs to the operator.
-        $this->artisan('migrate:rollback', ['--step' => 1])->assertSuccessful();
+        //
+        // The rollback is scoped to the ownership migration by path.
+        // Rolling back "the last migration" would roll back whatever
+        // migration was added last, which is not the one this test is
+        // about: the test has to keep testing the ownership migration
+        // and not the newest one.
+        $ownership = 'database/migrations/2026_11_08_000000_add_user_id_to_projects.php';
+
+        $this->artisan('migrate:rollback', ['--path' => $ownership])->assertSuccessful();
 
         $project = Project::factory()->create(['name' => 'Legacy Project']);
 
-        $this->artisan('migrate')->assertSuccessful();
+        $this->artisan('migrate', ['--path' => $ownership])->assertSuccessful();
 
         $this->assertSame($operator->id, $project->fresh()->user_id);
     }
