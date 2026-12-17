@@ -40,10 +40,18 @@ final class IssueResolver
      * This is the live path of the ingest: the issue is created when it
      * does not exist yet, the counters are incremented and the event is
      * attached to it.
+     *
+     * It answers null when the issue of the event was deleted: a
+     * deleted issue does not take its events back, and the event stays
+     * ungrouped instead of feeding a group nobody can see.
      */
-    public function resolve(Project $project, ErrorReport $report): Issue
+    public function resolve(Project $project, ErrorReport $report): ?Issue
     {
         $issue = $this->issueFor($project, $report);
+
+        if ($issue === null) {
+            return null;
+        }
 
         // The counters are incremented with an atomic update, so two
         // ingests of the same error at the same time do not lose one
@@ -73,12 +81,19 @@ final class IssueResolver
      * The backfill uses it: it groups the events that already exist and
      * rebuilds the counters of the touched issues afterwards, so a
      * backfill that runs twice does not count the same event twice.
+     *
+     * It answers null when the issue of the event was deleted, the
+     * same way {@see resolve()} does.
      */
-    public function group(ErrorReport $report): Issue
+    public function group(ErrorReport $report): ?Issue
     {
         $project = $report->project;
 
         $issue = $this->issueFor($project, $report);
+
+        if ($issue === null) {
+            return null;
+        }
 
         $this->attach($issue, $report);
 
@@ -87,27 +102,33 @@ final class IssueResolver
 
     /**
      * Recompute the counters of an issue from its events.
+     *
+     * Everything is aggregated by the database. The events of an issue
+     * are the biggest set of rows of the product (that is what an
+     * issue is), so they are never loaded into the memory of the
+     * process: only the counters, the latest event and the distinct
+     * levels come out of the query.
      */
     public function rebuild(Issue $issue): void
     {
-        $stats = DB::table('error_reports')
-            ->where('issue_id', $issue->id)
+        $events = ErrorReport::query()->where('issue_id', $issue->id);
+
+        $stats = (clone $events)
             ->selectRaw('COUNT(*) as event_count')
             ->selectRaw('COUNT(DISTINCT user_id) as users_affected')
             ->selectRaw('MIN(created_at) as first_seen_at')
             ->selectRaw('MAX(created_at) as last_seen_at')
             ->first();
 
-        $events = ErrorReport::where('issue_id', $issue->id)
+        $latest = (clone $events)
             ->orderByDesc('created_at')
             ->orderByDesc('id')
-            ->get();
+            ->first(['id', 'error_name', 'error_message', 'error_stack', 'error_type', 'level']);
 
-        $latest = $events->first();
         $level = $issue->level;
 
-        foreach ($events as $event) {
-            $level = $this->highestLevel($level, $event->level);
+        foreach ((clone $events)->whereNotNull('level')->distinct()->pluck('level') as $eventLevel) {
+            $level = $this->highestLevel($level, $eventLevel);
         }
 
         DB::table('issues')->where('id', $issue->id)->update([
@@ -133,8 +154,13 @@ final class IssueResolver
      * catch: the write never fails because of the unique constraint
      * (project, fingerprint), which would abort the transaction of the
      * caller on the databases where an error invalidates it.
+     *
+     * It answers null when a deleted issue already holds that
+     * fingerprint. The unique constraint survives the soft delete, so
+     * the upsert would write into the deleted row and the events would
+     * be counted into a group that no admin can see.
      */
-    private function issueFor(Project $project, ErrorReport $report): Issue
+    private function issueFor(Project $project, ErrorReport $report): ?Issue
     {
         $fingerprint = ErrorFingerprint::compute(
             $report->error_name,
@@ -142,6 +168,10 @@ final class IssueResolver
             $report->error_stack,
             $report->error_type,
         );
+
+        if ($this->isDeleted($project->id, $fingerprint)) {
+            return null;
+        }
 
         $seenAt = $report->created_at ?? now();
 
@@ -168,6 +198,18 @@ final class IssueResolver
         return Issue::where('project_id', $project->id)
             ->where('fingerprint', $fingerprint)
             ->firstOrFail();
+    }
+
+    /**
+     * Tell whether a deleted issue already holds that fingerprint.
+     */
+    private function isDeleted(int $projectId, string $fingerprint): bool
+    {
+        return Issue::withTrashed()
+            ->where('project_id', $projectId)
+            ->where('fingerprint', $fingerprint)
+            ->whereNotNull('deleted_at')
+            ->exists();
     }
 
     /**
@@ -209,6 +251,9 @@ final class IssueResolver
 
     /**
      * Rebuild the pivot of the affected users of an issue.
+     *
+     * The pivot is written in batches, so an issue with a lot of
+     * affected users does not build one huge statement.
      */
     private function rebuildAffectedUsers(Issue $issue): void
     {
@@ -219,16 +264,14 @@ final class IssueResolver
             ->distinct()
             ->pluck('user_id');
 
-        if ($userIds->isEmpty()) {
-            return;
+        foreach ($userIds->chunk(500) as $batch) {
+            DB::table('issue_users')->insert(
+                $batch->map(fn ($userId) => [
+                    'issue_id' => $issue->id,
+                    'user_id' => $userId,
+                ])->all()
+            );
         }
-
-        DB::table('issue_users')->insert(
-            $userIds->map(fn ($userId) => [
-                'issue_id' => $issue->id,
-                'user_id' => $userId,
-            ])->all()
-        );
     }
 
     /**

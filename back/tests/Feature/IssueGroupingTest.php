@@ -8,6 +8,8 @@ use App\Models\ApiKey;
 use App\Models\ErrorReport;
 use App\Models\Issue;
 use App\Models\Project;
+use App\Support\IssueResolver;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
 
@@ -210,6 +212,58 @@ class IssueGroupingTest extends \Tests\TestCase
 
         $this->assertSame(1, Issue::where('project_id', $first->id)->count());
         $this->assertSame(0, Issue::where('project_id', $second->id)->count());
+    }
+
+    public function test_a_deleted_issue_does_not_swallow_the_new_events(): void
+    {
+        $project = Project::factory()->create();
+        $key = $this->apiKey($project);
+
+        $this->ingest($key, $this->payload(['event_id' => (string) Str::uuid()]));
+
+        $issue = Issue::first();
+        $issue->delete();
+
+        $this->ingest($key, $this->payload(['event_id' => (string) Str::uuid()]));
+
+        $deleted = Issue::withTrashed()->find($issue->id);
+
+        $this->assertNotNull($deleted->deleted_at);
+        $this->assertSame(1, $deleted->event_count);
+        $this->assertSame(1, ErrorReport::whereNull('issue_id')->count());
+    }
+
+    public function test_the_rebuild_aggregates_in_the_database_and_does_not_load_the_events(): void
+    {
+        $project = Project::factory()->create();
+        $key = $this->apiKey($project);
+
+        for ($i = 0; $i < 25; $i++) {
+            $this->ingest($key, $this->payload([
+                'user_id' => $i < 20 ? 5 : 6,
+            ]));
+        }
+
+        $issue = Issue::firstOrFail();
+
+        DB::enableQueryLog();
+        DB::flushQueryLog();
+
+        (new IssueResolver())->rebuild($issue);
+
+        $selects = collect(DB::getQueryLog())
+            ->filter(fn ($query) => str_starts_with(strtolower(trim($query['query'])), 'select')
+                && str_contains($query['query'], 'from "error_reports"'))
+            ->count();
+
+        DB::disableQueryLog();
+
+        // The events of an issue are the biggest set of rows of the
+        // product: the rebuild asks the database for the counters, the
+        // latest event and the levels, it does not read them all.
+        $this->assertLessThanOrEqual(4, $selects);
+        $this->assertSame(25, $issue->fresh()->event_count);
+        $this->assertSame(2, $issue->fresh()->users_affected);
     }
 
     /**

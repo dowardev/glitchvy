@@ -53,12 +53,22 @@ class BackfillIssuesCommand extends Command
 
         $touched = [];
         $grouped = 0;
+        $skipped = 0;
 
         // The events are read by id, so the events that are grouped
         // while the loop runs do not shift the page.
-        $query->orderBy('id')->chunkById(500, function ($reports) use ($resolver, &$touched, &$grouped) {
+        $query->orderBy('id')->chunkById(500, function ($reports) use ($resolver, &$touched, &$grouped, &$skipped) {
             foreach ($reports as $report) {
                 $issue = $resolver->group($report);
+
+                if ($issue === null) {
+                    // The issue of the event was deleted: the event
+                    // stays ungrouped instead of feeding a group that
+                    // no admin can see.
+                    $skipped++;
+
+                    continue;
+                }
 
                 $touched[$issue->id] = true;
                 $grouped++;
@@ -77,6 +87,10 @@ class BackfillIssuesCommand extends Command
         }
 
         $this->info("Grouped {$grouped} error report(s) into ".count($touched).' issue(s).');
+
+        if ($skipped > 0) {
+            $this->warn("Left {$skipped} error report(s) ungrouped: their issue was deleted.");
+        }
 
         return Command::SUCCESS;
     }
