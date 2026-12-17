@@ -415,6 +415,100 @@ class IssueGroupingTest extends \Tests\TestCase
         $this->assertSame('error', Issue::first()->level);
     }
 
+    public function test_the_dry_run_does_not_repair_the_counters_of_the_issues(): void
+    {
+        $project = Project::factory()->create();
+
+        ErrorReport::factory()->count(2)->create([
+            'project_id' => $project->id,
+            'error_name' => 'TypeError',
+            'error_message' => 'must be of type int',
+            'error_stack' => self::STACK,
+        ]);
+
+        $this->artisan('glitchvy:backfill-issues')->assertSuccessful();
+
+        // An interrupted run leaves the counters behind: the dry run
+        // is a preview, so it must not repair them.
+        DB::table('issues')->update(['event_count' => 0, 'users_affected' => 0]);
+
+        $this->artisan('glitchvy:backfill-issues', ['--dry-run' => true])->assertSuccessful();
+
+        $this->assertSame(0, Issue::first()->event_count);
+        $this->assertSame(0, Issue::first()->users_affected);
+    }
+
+    public function test_the_dry_run_reports_the_counters_it_would_repair(): void
+    {
+        $project = Project::factory()->create();
+
+        ErrorReport::factory()->create([
+            'project_id' => $project->id,
+            'error_name' => 'TypeError',
+            'error_message' => 'must be of type int',
+            'error_stack' => self::STACK,
+        ]);
+
+        $this->artisan('glitchvy:backfill-issues')->assertSuccessful();
+
+        DB::table('issues')->update(['event_count' => 0]);
+
+        $this->artisan('glitchvy:backfill-issues', ['--dry-run' => true])
+            ->expectsOutputToContain('would repair the counters of 1 issue(s)')
+            ->assertSuccessful();
+    }
+
+    public function test_the_backfill_does_not_print_the_control_sequences_of_the_project_option(): void
+    {
+        Project::factory()->create(['name' => 'my-app']);
+
+        $escape = chr(27);
+
+        $exitCode = \Illuminate\Support\Facades\Artisan::call(
+            'glitchvy:backfill-issues',
+            ['--project' => "{$escape}[31mghost{$escape}[0m"]
+        );
+
+        $output = \Illuminate\Support\Facades\Artisan::output();
+
+        $this->assertSame(1, $exitCode);
+        $this->assertStringNotContainsString($escape, $output);
+        $this->assertStringContainsString('does not exist', $output);
+    }
+
+    public function test_the_backfill_rolls_back_the_count_when_the_attachment_fails(): void
+    {
+        $project = Project::factory()->create();
+
+        $report = ErrorReport::factory()->create([
+            'project_id' => $project->id,
+            'error_name' => 'TypeError',
+            'error_message' => 'must be of type int',
+            'error_stack' => self::STACK,
+        ]);
+
+        // The attachment of the event fails after the counter was
+        // incremented: the event and its count are one unit of work.
+        DB::statement(
+            'CREATE TRIGGER fail_attach BEFORE UPDATE OF issue_id ON error_reports '
+            ."BEGIN SELECT RAISE(ABORT, 'the attachment failed'); END"
+        );
+
+        $failure = null;
+
+        try {
+            (new IssueResolver())->groupAndCount($report);
+        } catch (\Throwable $exception) {
+            $failure = $exception;
+        } finally {
+            DB::statement('DROP TRIGGER IF EXISTS fail_attach');
+        }
+
+        $this->assertNotNull($failure, 'The attachment should have failed.');
+        $this->assertSame(0, Issue::count());
+        $this->assertNull($report->fresh()->issue_id);
+    }
+
     /**
      * Create an API key for the project and return its plaintext.
      */

@@ -39,7 +39,10 @@ final class IssueResolver
      *
      * This is the live path of the ingest: the issue is created when it
      * does not exist yet, the counters are incremented and the event is
-     * attached to it.
+     * attached to it. The three writes and the creation of the issue
+     * are one transaction: an interruption cannot leave an issue that
+     * counts an event it does not have, nor an event that belongs to
+     * no issue.
      *
      * It answers null when the issue of the event was deleted: a
      * deleted issue does not take its events back, and the event stays
@@ -47,49 +50,55 @@ final class IssueResolver
      */
     public function resolve(Project $project, ErrorReport $report): ?Issue
     {
-        $issue = $this->issueFor($project, $report);
+        return DB::transaction(function () use ($project, $report) {
+            $issue = $this->issueFor($project, $report);
 
-        if ($issue === null) {
-            return null;
-        }
+            if ($issue === null) {
+                return null;
+            }
 
-        $this->countEvent($issue, $report);
+            $this->countEvent($issue, $report);
 
-        $this->attach($issue, $report);
+            $this->attach($issue, $report);
 
-        $this->countAffectedUser($issue, $report);
+            $this->countAffectedUser($issue, $report);
 
-        return $issue->fresh();
+            return $issue->fresh();
+        });
     }
 
     /**
      * Attach an event to its issue and count it.
      *
      * It is the path of the backfill. The event is counted and
-     * attached in the same unit of work, so an interrupted run does
-     * not leave events attached to an issue whose counters do not
-     * know about them.
+     * attached in the same unit of work: the transaction rolls back
+     * the count of an event whose attachment fails, so an interrupted
+     * run does not leave events attached to an issue whose counters do
+     * not know about them, nor counters that count an event nobody can
+     * see.
      *
      * It answers null when the issue of the event was deleted, the
      * same way {@see resolve()} does.
      */
     public function groupAndCount(ErrorReport $report): ?Issue
     {
-        $project = $report->project;
+        return DB::transaction(function () use ($report) {
+            $project = $report->project;
 
-        $issue = $this->issueFor($project, $report);
+            $issue = $this->issueFor($project, $report);
 
-        if ($issue === null) {
-            return null;
-        }
+            if ($issue === null) {
+                return null;
+            }
 
-        $this->countEvent($issue, $report);
+            $this->countEvent($issue, $report);
 
-        $this->attach($issue, $report);
+            $this->attach($issue, $report);
 
-        $this->countAffectedUser($issue, $report);
+            $this->countAffectedUser($issue, $report);
 
-        return $issue->fresh();
+            return $issue->fresh();
+        });
     }
 
     /**
@@ -177,17 +186,9 @@ final class IssueResolver
      */
     public function repairCounters(): int
     {
-        $drifted = DB::table('error_reports as events')
-            ->join('issues as issues', 'issues.id', '=', 'events.issue_id')
-            ->whereNotNull('events.issue_id')
-            ->whereNull('issues.deleted_at')
-            ->groupBy('events.issue_id', 'issues.event_count', 'issues.users_affected')
-            ->havingRaw('COUNT(*) <> issues.event_count OR COUNT(DISTINCT events.user_id) <> issues.users_affected')
-            ->pluck('events.issue_id');
-
         $repaired = 0;
 
-        foreach ($drifted as $issueId) {
+        foreach ($this->driftedIssueIds() as $issueId) {
             $issue = Issue::find($issueId);
 
             if ($issue === null) {
@@ -199,6 +200,27 @@ final class IssueResolver
         }
 
         return $repaired;
+    }
+
+    /**
+     * The issues whose counters do not match their events.
+     *
+     * The drift is detected with one grouped query and it is read
+     * only: the dry run of the backfill asks for this list to tell the
+     * operator what it would repair, without repairing anything.
+     *
+     * @return array<int, mixed>
+     */
+    public function driftedIssueIds(): array
+    {
+        return DB::table('error_reports as events')
+            ->join('issues as issues', 'issues.id', '=', 'events.issue_id')
+            ->whereNotNull('events.issue_id')
+            ->whereNull('issues.deleted_at')
+            ->groupBy('events.issue_id', 'issues.event_count', 'issues.users_affected')
+            ->havingRaw('COUNT(*) <> issues.event_count OR COUNT(DISTINCT events.user_id) <> issues.users_affected')
+            ->pluck('events.issue_id')
+            ->all();
     }
 
     /**

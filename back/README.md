@@ -233,8 +233,9 @@ php artisan glitchvy:backfill-issues
 The command is idempotent: it rebuilds the counters of the issues it touches,
 so running it twice does not count the same event twice. It accepts `--project`
 to group the events of one project only (by id, by name or by slug) and
-`--dry-run` to see how many events it would group. A project that does not exist
-is an error: the command stops and says so, instead of grouping nothing and
+`--dry-run` to see what it would do. The dry run is a preview: it writes
+nothing, and it reports the counters it would repair. A project that does not
+exist is an error: the command stops and says so, instead of grouping nothing and
 reporting success.
 
 **Query parameters for `/api/glitchvy/issues`:**

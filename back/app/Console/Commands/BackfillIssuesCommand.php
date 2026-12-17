@@ -38,7 +38,7 @@ class BackfillIssuesCommand extends Command
             $project = $this->findProject((string) $option);
 
             if ($project === null) {
-                $this->error("The project \"{$option}\" does not exist.");
+                $this->error('The project "'.$this->sanitize((string) $option).'" does not exist.');
 
                 $this->listProjects();
 
@@ -46,13 +46,12 @@ class BackfillIssuesCommand extends Command
             }
         }
 
-        $dryRun = $this->option('dry-run');
+        $dryRun = (bool) $this->option('dry-run');
 
-        // The counters of the issues that already hold events are
-        // repaired first: an interrupted run leaves the events
-        // attached to their issue without their counters, and those
-        // events are not picked up again (they are attached).
-        $repaired = $resolver->repairCounters();
+        // The drift of the counters is detected before anything is
+        // written: the dry run reads it to tell the operator what it
+        // would repair, without repairing anything.
+        $drifted = $resolver->driftedIssueIds();
 
         $query = ErrorReport::query()
             ->whereNull('issue_id')
@@ -60,18 +59,32 @@ class BackfillIssuesCommand extends Command
 
         $total = (clone $query)->count();
 
+        if ($dryRun) {
+            if ($total > 0) {
+                $this->warn("Dry run: would group {$total} error report(s) into issues.");
+            } else {
+                $this->info('No error reports to group.');
+            }
+
+            if (count($drifted) > 0) {
+                $this->warn('Dry run: would repair the counters of '.count($drifted).' issue(s).');
+            }
+
+            return Command::SUCCESS;
+        }
+
+        // The counters of the issues that already hold events are
+        // repaired first: an interrupted run leaves the events
+        // attached to their issue without their counters, and those
+        // events are not picked up again (they are attached).
+        $repaired = $resolver->repairCounters();
+
         if ($total === 0) {
             $this->info('No error reports to group.');
 
             if ($repaired > 0) {
                 $this->info("Repaired the counters of {$repaired} issue(s).");
             }
-
-            return Command::SUCCESS;
-        }
-
-        if ($dryRun) {
-            $this->warn("Dry run: would group {$total} error report(s) into issues.");
 
             return Command::SUCCESS;
         }
@@ -179,7 +192,20 @@ class BackfillIssuesCommand extends Command
         $this->line('The projects of this instance:');
 
         foreach ($projects as $project) {
-            $this->line("  #{$project->id} {$project->name} ({$project->slug})");
+            $this->line("  #{$project->id} {$this->sanitize($project->name)} ({$this->sanitize($project->slug)})");
         }
+    }
+
+    /**
+     * Strip the control characters of a value before it is printed.
+     *
+     * The value of the option comes from the command line and the
+     * names come from the database: neither is trusted to be free of
+     * escape sequences, and a terminal that receives them can be made
+     * to print anything.
+     */
+    private function sanitize(string $value): string
+    {
+        return preg_replace('/[\x00-\x1F\x7F]/', '', $value) ?? '';
     }
 }
