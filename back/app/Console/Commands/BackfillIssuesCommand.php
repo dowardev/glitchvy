@@ -147,16 +147,23 @@ class BackfillIssuesCommand extends Command
      * The option takes the id, the name or the slug of the project,
      * so the invocation that the README shows groups the events of
      * that project instead of grouping nothing.
+     *
+     * A numeric value selects the project with that id first: a project
+     * whose name or slug is a number never shadows the id, so the
+     * invocation that the baseline accepted keeps grouping the same
+     * project instead of the one that only looks like it.
      */
     private function findProject(string $value): ?Project
     {
-        $project = Project::where('name', $value)->orWhere('slug', $value)->first();
+        if (ctype_digit($value)) {
+            $project = Project::find((int) $value);
 
-        if ($project !== null) {
-            return $project;
+            if ($project !== null) {
+                return $project;
+            }
         }
 
-        return ctype_digit($value) ? Project::find((int) $value) : null;
+        return Project::where('name', $value)->orWhere('slug', $value)->first();
     }
 
     /**

@@ -283,6 +283,50 @@ class IssueGroupingTest extends \Tests\TestCase
         $this->assertSame(2, Issue::first()->event_count);
     }
 
+    public function test_the_backfill_resolves_a_numeric_project_option_as_the_id_first(): void
+    {
+        Project::factory()->create(['name' => 'my-app', 'slug' => 'my-app']);
+        $second = Project::factory()->create(['name' => 'other-app', 'slug' => 'other-app']);
+        $numeric = Project::factory()->create(['name' => '2', 'slug' => '2']);
+
+        ErrorReport::factory()->create([
+            'project_id' => $second->id,
+            'error_name' => 'TypeError',
+            'error_message' => 'must be of type int',
+            'error_stack' => self::STACK,
+        ]);
+
+        ErrorReport::factory()->create([
+            'project_id' => $numeric->id,
+            'error_name' => 'TypeError',
+            'error_message' => 'must be of type int',
+            'error_stack' => self::STACK,
+        ]);
+
+        $this->artisan('glitchvy:backfill-issues', ['--project' => (string) $second->id])->assertSuccessful();
+
+        // The numeric option selects the project with that id, not the
+        // one whose name and slug are the same number.
+        $this->assertSame(1, Issue::where('project_id', $second->id)->count());
+        $this->assertSame(0, Issue::where('project_id', $numeric->id)->count());
+    }
+
+    public function test_the_backfill_accepts_a_numeric_name_when_no_project_has_that_id(): void
+    {
+        $numeric = Project::factory()->create(['name' => '2', 'slug' => '2']);
+
+        ErrorReport::factory()->create([
+            'project_id' => $numeric->id,
+            'error_name' => 'TypeError',
+            'error_message' => 'must be of type int',
+            'error_stack' => self::STACK,
+        ]);
+
+        $this->artisan('glitchvy:backfill-issues', ['--project' => '2'])->assertSuccessful();
+
+        $this->assertSame(1, Issue::where('project_id', $numeric->id)->count());
+    }
+
     public function test_the_backfill_fails_when_the_project_does_not_exist(): void
     {
         Project::factory()->create(['name' => 'my-app']);
