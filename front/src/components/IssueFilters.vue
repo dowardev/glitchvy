@@ -63,6 +63,7 @@
 import { IonCol, IonInput, IonRow, IonSelect, IonSelectOption } from '@ionic/vue';
 import { computed, onMounted, ref, watch } from 'vue';
 import { useProjectsStore } from '@/stores/projects';
+import { debounce } from '@/utils/debounce';
 import type { IssueFilters } from '@/types';
 
 interface Props {
@@ -121,12 +122,4 @@ onMounted(async () => {
 watch(() => props.modelValue, (newVal) => {
   localFilters.value = { ...newVal };
 }, { deep: true });
-
-function debounce<T extends (...args: unknown[]) => void>(fn: T, delay: number): T {
-  let timeoutId: ReturnType<typeof setTimeout>;
-  return ((...args: unknown[]) => {
-    clearTimeout(timeoutId);
-    timeoutId = setTimeout(() => fn(...args), delay);
-  }) as T;
-}
 </script>
