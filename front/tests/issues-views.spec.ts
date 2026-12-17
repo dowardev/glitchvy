@@ -242,6 +242,28 @@ describe('issue views', () => {
     expect(statuses).toEqual(expect.arrayContaining(['open', 'in_progress', 'resolved', 'ignored', 'archived']))
   })
 
+  it('the detail view does not show the previous issue when the load of the new one fails', async () => {
+    vi.mocked(api.getIssue).mockResolvedValue({
+      ...makeIssue({ id: 1 }),
+      events: [],
+      events_truncated: false,
+    })
+
+    const wrapper = mount(IssueDetailView, { props: { id: '1' }, global: globalMount })
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('TypeError: Undefined variable $foo')
+
+    vi.mocked(api.getIssue).mockRejectedValue(new Error('boom'))
+    await wrapper.setProps({ id: '2' })
+    await flushPromises()
+
+    // The issue of the previous route is not shown under the id of the
+    // new one, and the error is shown instead.
+    expect(wrapper.text()).not.toContain('TypeError: Undefined variable $foo')
+    expect(wrapper.text()).toContain('Error al cargar el detalle')
+  })
+
   it('the event detail shows the status of its issue next to the event status', async () => {
     vi.mocked(api.getError).mockResolvedValue({
       id: 9,

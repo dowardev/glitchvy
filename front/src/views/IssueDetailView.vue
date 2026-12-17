@@ -182,7 +182,18 @@ const issuesStore = useIssuesStore();
 const ionRouter = useIonRouter();
 
 const issueId = computed(() => Number(props.id));
-const detail = computed(() => issuesStore.detail);
+
+/**
+ * The detail of the issue of the route, and nothing else.
+ *
+ * The store keeps the last issue it loaded, so a load that fails would
+ * otherwise show the previous issue under the id of the new one.
+ */
+const detail = computed(() => {
+  const loaded = issuesStore.detail;
+
+  return loaded && loaded.id === issueId.value ? loaded : null;
+});
 
 /** The events arrive newest first: the first one is the latest. */
 const latestEvent = computed(() => detail.value?.events[0] ?? null);
@@ -222,6 +233,9 @@ onMounted(() => {
 });
 
 watch(issueId, () => {
+  // The issue of the previous route is dropped: the view must not
+  // show it while the new one loads, nor after the load fails.
+  issuesStore.clearDetail();
   loadDetail();
 });
 
