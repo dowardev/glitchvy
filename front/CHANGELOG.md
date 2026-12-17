@@ -32,6 +32,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The issue detail showed the previous issue when the load of the next one failed: the store keeps the last issue it loaded, so a failed load left the old issue under the id of the new one. The view now only shows the issue of the route, and it drops the previous one before loading the next.
 - Creating a project from the admin SPA died with *"Failed to execute 'insertBefore' on 'Node': The node before which the new node is to be inserted is not a child of this node"*, and the page was left broken. Opening a modal makes Ionic move the `<ion-modal>` out of the `<ion-content>` and into the `<ion-app>` overlay container, so the element Vue had to insert the new list before was no longer a child of the content: the project list now keeps a single stable `<ion-list>` with the state inside it, and the modals live outside the `<ion-content>`.
 - The project detail view rendered an unresolved `<ion-text>` component (it was used but never imported), and the error list and the error detail asked for the `bug-outline` and `alert-circle-outline` icons by name, so those icons were not drawn.
 
