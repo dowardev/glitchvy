@@ -106,9 +106,16 @@ final class ErrorFingerprint
     /**
      * Normalize the message of an error.
      *
-     * The numbers, the addresses, the uuids and the quoted values are
-     * replaced by a placeholder: the same bug reported by two users
-     * with two different ids in the message is the same bug.
+     * The numbers, the addresses and the uuids are replaced by a
+     * placeholder: the same bug reported by two users with two
+     * different ids in the message is the same bug.
+     *
+     * The quoted values are KEPT. They are the part of the message
+     * that tells two different problems apart ("Cannot delete
+     * 'invoice'" is not "Cannot delete 'subscription'"), and
+     * replacing them merged unrelated problems into one issue. The
+     * identifiers that really change per request (numbers, uuids and
+     * hexadecimal runs) are still normalized, inside the quotes too.
      */
     private static function normalizeMessage(string $message): string
     {
@@ -123,8 +130,6 @@ final class ErrorFingerprint
             '/0x[0-9a-f]+/' => '<addr>',
             '/\b[0-9a-f]{12,}\b/' => '<hex>',
             '/\b\d+\b/' => '<n>',
-            '/"[^"]*"/' => '<str>',
-            '/\'[^\']*\'/' => '<str>',
         ];
 
         foreach ($patterns as $pattern => $replacement) {
@@ -186,8 +191,11 @@ final class ErrorFingerprint
             return self::frameKey($matches['fn'] ?? '', $matches['file']);
         }
 
-        // Go: "main.handler()"
-        if (preg_match('~^(?P<fn>[\w./*()]+)\(?\)?$~', $line, $matches) === 1) {
+        // Go: "main.handler()" and "runtime.gopanic(0x4a1b20)". A Go
+        // frame has no file, so the function alone identifies it. The
+        // shape of a Go symbol (a package, a dot and a name) is
+        // required, so a line of prose is not mistaken for a frame.
+        if (preg_match('~^(?P<fn>[\w.\-/]+\.[\w.()*\-/]+)\(.*\)$~', $line, $matches) === 1) {
             return self::frameKey($matches['fn'], '');
         }
 
@@ -196,16 +204,19 @@ final class ErrorFingerprint
 
     /**
      * Build the key of a frame from its function and its file.
+     *
+     * A frame without a file is still a frame: the Go runtime reports
+     * the function and nothing else ("main.handler()"), and dropping
+     * it sent every Go error to the message fallback.
      */
     private static function frameKey(string $function, string $file): ?string
     {
         $file = self::normalizeFile($file);
+        $function = self::normalizeFunction($function);
 
         if ($file === '') {
-            return null;
+            return $function === '' ? null : $function;
         }
-
-        $function = self::normalizeFunction($function);
 
         return $function === '' ? $file : $function.'@'.$file;
     }
@@ -251,6 +262,6 @@ final class ErrorFingerprint
         $function = (string) preg_replace('/\b[0-9a-f]{6,}\b/i', '#', $function);
         $function = (string) preg_replace('/\d+/', '#', $function);
 
-        return trim($function);
+        return trim($function, " \t\n\r\0\x0B./");
     }
 }

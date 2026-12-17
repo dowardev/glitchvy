@@ -170,6 +170,64 @@ class ErrorFingerprintTest extends TestCase
         );
     }
 
+    public function test_the_go_stack_is_parsed(): void
+    {
+        $stack = <<<'STACK'
+        panic: runtime error: index out of range [3] with length 2
+
+        main.handler(0x4a1b20)
+        main.main(0x4a1b80)
+        STACK;
+
+        $other = <<<'STACK'
+        panic: runtime error: index out of range [3] with length 2
+
+        orders.list(0x4a1b20)
+        main.main(0x4a1b80)
+        STACK;
+
+        $this->assertNotSame(
+            ErrorFingerprint::compute('RuntimeError', 'index out of range', $stack),
+            ErrorFingerprint::compute('RuntimeError', 'index out of range', $other)
+        );
+    }
+
+    public function test_the_go_stack_does_not_fall_back_to_the_message(): void
+    {
+        $stack = 'main.handler(0x4a1b20)';
+
+        $this->assertNotSame(
+            ErrorFingerprint::compute('RuntimeError', 'index out of range', $stack),
+            ErrorFingerprint::compute('RuntimeError', 'index out of range', '')
+        );
+    }
+
+    public function test_the_go_stack_keeps_the_group_when_the_arguments_change(): void
+    {
+        $this->assertSame(
+            ErrorFingerprint::compute('RuntimeError', 'index out of range', 'main.handler(0x4a1b20)'),
+            ErrorFingerprint::compute('RuntimeError', 'index out of range', 'main.handler(0x9c3d70)')
+        );
+    }
+
+    public function test_a_line_that_is_not_a_frame_does_not_join_the_group(): void
+    {
+        $stack = "RuntimeException\nSomething failed (see the log)";
+
+        $this->assertSame(
+            ErrorFingerprint::compute('Error', 'message', $stack),
+            ErrorFingerprint::compute('Error', 'message', '')
+        );
+    }
+
+    public function test_two_messages_without_a_stack_that_differ_in_a_quoted_value_split_the_group(): void
+    {
+        $this->assertNotSame(
+            ErrorFingerprint::compute('Error', "Cannot delete 'invoice'"),
+            ErrorFingerprint::compute('Error', "Cannot delete 'subscription'")
+        );
+    }
+
     public function test_the_title_names_the_error_and_its_first_frame(): void
     {
         $stack = 'at App\Http\Controllers\UserController->update (/app/Http/Controllers/UserController.php:42)';
