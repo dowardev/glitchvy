@@ -52,10 +52,15 @@ class AdminIssueController extends Controller
                 $q->where('project_id', $request->integer('project_id'));
             })
             ->when($request->filled('search'), function ($q) use ($request) {
-                $q->where(function ($sub) use ($request) {
-                    $sub->where('title', 'like', "%{$request->string('search')}%")
-                        ->orWhere('error_name', 'like', "%{$request->string('search')}%")
-                        ->orWhere('error_message', 'like', "%{$request->string('search')}%");
+                // The wildcards of the search are escaped: the search
+                // looks for the text the admin typed, and a "%" is a
+                // character of a title, not "everything".
+                $term = self::escapeLike($request->string('search')->toString());
+
+                $q->where(function ($sub) use ($term) {
+                    $sub->whereRaw("issues.title LIKE ? ESCAPE '!'", ["%{$term}%"])
+                        ->orWhereRaw("issues.error_name LIKE ? ESCAPE '!'", ["%{$term}%"])
+                        ->orWhereRaw("issues.error_message LIKE ? ESCAPE '!'", ["%{$term}%"]);
                 });
             })
             ->orderByDesc($sort)
@@ -121,5 +126,17 @@ class AdminIssueController extends Controller
         // is asked for again: the SPA replaces the issue of its list
         // with this answer and the name of the project has to survive.
         return response()->json(new IssueResource($issue->fresh(['project'])));
+    }
+
+    /**
+     * Escape the wildcards of a LIKE pattern.
+     *
+     * The escape character is the exclamation mark: the backslash
+     * cannot be used, because MySQL reads it inside a string literal
+     * as an escape of the quote.
+     */
+    private static function escapeLike(string $value): string
+    {
+        return str_replace(['!', '%', '_'], ['!!', '!%', '!_'], $value);
     }
 }

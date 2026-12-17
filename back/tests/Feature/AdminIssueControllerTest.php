@@ -105,6 +105,27 @@ class AdminIssueControllerTest extends \Tests\TestCase
         $this->assertStringContainsString('TypeError', $response->json('data.0.title'));
     }
 
+    public function test_index_does_not_treat_the_search_wildcards_as_wildcards(): void
+    {
+        $user = User::factory()->create();
+        Sanctum::actingAs($user);
+
+        $project = Project::factory()->create();
+        Issue::factory()->create([
+            'project_id' => $project->id,
+            'title' => 'TypeError: the id must be an int',
+        ]);
+        Issue::factory()->create([
+            'project_id' => $project->id,
+            'title' => 'ValidationException: the email is required',
+        ]);
+
+        $response = $this->getJson('/api/glitchvy/issues?search=%25');
+
+        $response->assertStatus(200);
+        $this->assertCount(0, $response->json('data'));
+    }
+
     public function test_index_filters_by_project(): void
     {
         $user = User::factory()->create();
