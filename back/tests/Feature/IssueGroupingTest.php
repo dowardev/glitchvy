@@ -266,6 +266,155 @@ class IssueGroupingTest extends \Tests\TestCase
         $this->assertSame(2, $issue->fresh()->users_affected);
     }
 
+    public function test_the_backfill_accepts_the_name_of_a_project(): void
+    {
+        $project = Project::factory()->create(['name' => 'my-app']);
+
+        ErrorReport::factory()->count(2)->create([
+            'project_id' => $project->id,
+            'error_name' => 'TypeError',
+            'error_message' => 'must be of type int',
+            'error_stack' => self::STACK,
+        ]);
+
+        $this->artisan('glitchvy:backfill-issues', ['--project' => 'my-app'])->assertSuccessful();
+
+        $this->assertSame(1, Issue::count());
+        $this->assertSame(2, Issue::first()->event_count);
+    }
+
+    public function test_the_backfill_fails_when_the_project_does_not_exist(): void
+    {
+        Project::factory()->create(['name' => 'my-app']);
+
+        ErrorReport::factory()->create([
+            'project_id' => Project::first()->id,
+            'error_name' => 'TypeError',
+            'error_stack' => self::STACK,
+        ]);
+
+        $this->artisan('glitchvy:backfill-issues', ['--project' => 'does-not-exist'])->assertFailed();
+
+        $this->assertSame(0, Issue::count());
+    }
+
+    public function test_the_backfill_repairs_the_counters_of_an_interrupted_run(): void
+    {
+        $project = Project::factory()->create();
+
+        ErrorReport::factory()->count(3)->create([
+            'project_id' => $project->id,
+            'error_name' => 'TypeError',
+            'error_message' => 'must be of type int',
+            'error_stack' => self::STACK,
+            'user_id' => 5,
+        ]);
+
+        $this->artisan('glitchvy:backfill-issues')->assertSuccessful();
+
+        // An interrupted run leaves the events attached to their issue
+        // without the counters rebuilt: the events are there and the
+        // counters of the issue are not.
+        DB::table('issues')->update(['event_count' => 0, 'users_affected' => 0]);
+
+        $this->artisan('glitchvy:backfill-issues')->assertSuccessful();
+
+        $issue = Issue::first();
+
+        $this->assertSame(3, $issue->event_count);
+        $this->assertSame(1, $issue->users_affected);
+    }
+
+    public function test_a_concurrent_ingest_cannot_lower_the_level_of_the_issue(): void
+    {
+        $project = Project::factory()->create();
+        $key = $this->apiKey($project);
+
+        // The level of the issue is read before it is written. Another
+        // ingest that raises the level in between must not be undone
+        // by the write of the first one.
+        $competed = false;
+
+        DB::listen(function ($query) use (&$competed) {
+            if ($competed) {
+                return;
+            }
+
+            if (! str_starts_with(strtolower(trim($query->sql)), 'select')) {
+                return;
+            }
+
+            if (! str_contains($query->sql, 'issues') || ! str_contains($query->sql, 'fingerprint')) {
+                return;
+            }
+
+            // The competing ingest only happens when the issue is
+            // already there.
+            if (DB::table('issues')->count() === 0) {
+                return;
+            }
+
+            $competed = true;
+
+            DB::table('issues')->update(['level' => 'critical']);
+        });
+
+        $this->ingest($key, $this->payload(['level' => 'error']));
+
+        $this->assertSame('critical', Issue::first()->level);
+    }
+
+    public function test_the_latest_event_of_the_issue_is_the_newest_one_and_not_the_last_one_that_arrived(): void
+    {
+        $project = Project::factory()->create();
+
+        $older = ErrorReport::factory()->create([
+            'project_id' => $project->id,
+            'error_name' => 'TypeError',
+            'error_message' => 'must be of type int',
+            'error_stack' => self::STACK,
+        ]);
+
+        $newer = ErrorReport::factory()->create([
+            'project_id' => $project->id,
+            'error_name' => 'TypeError',
+            'error_message' => 'must be of type int',
+            'error_stack' => self::STACK,
+        ]);
+
+        $resolver = new IssueResolver();
+
+        $resolver->resolve($project, $newer);
+        $resolver->resolve($project, $older);
+
+        $issue = Issue::firstOrFail();
+
+        $this->assertSame($newer->id, $issue->last_error_report_id);
+        $this->assertSame(2, $issue->event_count);
+    }
+
+    public function test_the_rebuild_recomputes_the_level_of_the_issue_from_its_events(): void
+    {
+        $project = Project::factory()->create();
+
+        ErrorReport::factory()->create([
+            'project_id' => $project->id,
+            'error_name' => 'TypeError',
+            'error_message' => 'must be of type int',
+            'error_stack' => self::STACK,
+            'level' => 'error',
+        ]);
+
+        $this->artisan('glitchvy:backfill-issues')->assertSuccessful();
+
+        // The issue says critical, but its only event is an error.
+        DB::table('issues')->update(['level' => 'critical']);
+
+        (new IssueResolver())->rebuild(Issue::firstOrFail());
+
+        $this->assertSame('error', Issue::first()->level);
+    }
+
     /**
      * Create an API key for the project and return its plaintext.
      */

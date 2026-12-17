@@ -6,6 +6,7 @@ namespace App\Console\Commands;
 
 use App\Models\ErrorReport;
 use App\Models\Issue;
+use App\Models\Project;
 use App\Support\IssueResolver;
 use Illuminate\Console\Command;
 
@@ -16,7 +17,7 @@ class BackfillIssuesCommand extends Command
      *
      * @var string
      */
-    protected $signature = 'glitchvy:backfill-issues {--project= : Only group the events of this project} {--dry-run}';
+    protected $signature = 'glitchvy:backfill-issues {--project= : Only group the events of this project (id, name or slug)} {--dry-run}';
 
     /**
      * The console command description.
@@ -30,17 +31,41 @@ class BackfillIssuesCommand extends Command
      */
     public function handle(IssueResolver $resolver): int
     {
-        $projectId = $this->option('project');
+        $option = $this->option('project');
+        $project = null;
+
+        if ($option !== null && $option !== '') {
+            $project = $this->findProject((string) $option);
+
+            if ($project === null) {
+                $this->error("The project \"{$option}\" does not exist.");
+
+                $this->listProjects();
+
+                return Command::FAILURE;
+            }
+        }
+
         $dryRun = $this->option('dry-run');
+
+        // The counters of the issues that already hold events are
+        // repaired first: an interrupted run leaves the events
+        // attached to their issue without their counters, and those
+        // events are not picked up again (they are attached).
+        $repaired = $resolver->repairCounters();
 
         $query = ErrorReport::query()
             ->whereNull('issue_id')
-            ->when($projectId, fn ($q) => $q->where('project_id', (int) $projectId));
+            ->when($project, fn ($q) => $q->where('project_id', $project->id));
 
         $total = (clone $query)->count();
 
         if ($total === 0) {
             $this->info('No error reports to group.');
+
+            if ($repaired > 0) {
+                $this->info("Repaired the counters of {$repaired} issue(s).");
+            }
 
             return Command::SUCCESS;
         }
@@ -58,8 +83,13 @@ class BackfillIssuesCommand extends Command
         // The events are read by id, so the events that are grouped
         // while the loop runs do not shift the page.
         $query->orderBy('id')->chunkById(500, function ($reports) use ($resolver, &$touched, &$grouped, &$skipped) {
+            $chunk = [];
+
             foreach ($reports as $report) {
-                $issue = $resolver->group($report);
+                // The event is counted and attached in the same unit
+                // of work, so an interruption does not leave an
+                // event attached to an issue that does not count it.
+                $issue = $resolver->groupAndCount($report);
 
                 if ($issue === null) {
                     // The issue of the event was deleted: the event
@@ -71,27 +101,85 @@ class BackfillIssuesCommand extends Command
                 }
 
                 $touched[$issue->id] = true;
+                $chunk[$issue->id] = true;
                 $grouped++;
             }
+
+            // The counters of the issues of the chunk are rebuilt at
+            // the end of the chunk, so the issues that are already
+            // done are exact while the rest of the run continues.
+            $this->rebuildIssues($resolver, $chunk);
         });
 
-        // The counters are rebuilt from the events of every touched
-        // issue, so running the command twice does not count the same
-        // event twice.
-        foreach (array_keys($touched) as $issueId) {
-            $issue = Issue::find($issueId);
-
-            if ($issue !== null) {
-                $resolver->rebuild($issue);
-            }
-        }
+        // The counters of every touched issue are rebuilt at the end
+        // of the run: the last state of the command is the truth.
+        $this->rebuildIssues($resolver, $touched);
 
         $this->info("Grouped {$grouped} error report(s) into ".count($touched).' issue(s).');
+
+        if ($repaired > 0) {
+            $this->info("Repaired the counters of {$repaired} issue(s).");
+        }
 
         if ($skipped > 0) {
             $this->warn("Left {$skipped} error report(s) ungrouped: their issue was deleted.");
         }
 
         return Command::SUCCESS;
+    }
+
+    /**
+     * Find the project of the `--project` option.
+     *
+     * The option takes the id, the name or the slug of the project,
+     * so the invocation that the README shows groups the events of
+     * that project instead of grouping nothing.
+     */
+    private function findProject(string $value): ?Project
+    {
+        $project = Project::where('name', $value)->orWhere('slug', $value)->first();
+
+        if ($project !== null) {
+            return $project;
+        }
+
+        return ctype_digit($value) ? Project::find((int) $value) : null;
+    }
+
+    /**
+     * Rebuild the counters of the given issues.
+     *
+     * @param  array<int, true>  $issueIds
+     */
+    private function rebuildIssues(IssueResolver $resolver, array $issueIds): void
+    {
+        foreach (array_keys($issueIds) as $issueId) {
+            $issue = Issue::find($issueId);
+
+            if ($issue !== null) {
+                $resolver->rebuild($issue);
+            }
+        }
+    }
+
+    /**
+     * List the projects of the instance, so the operator can see the
+     * value that the option expects.
+     */
+    private function listProjects(): void
+    {
+        $projects = Project::orderBy('id')->get(['id', 'name', 'slug']);
+
+        if ($projects->isEmpty()) {
+            $this->line('There are no projects yet.');
+
+            return;
+        }
+
+        $this->line('The projects of this instance:');
+
+        foreach ($projects as $project) {
+            $this->line("  #{$project->id} {$project->name} ({$project->slug})");
+        }
     }
 }

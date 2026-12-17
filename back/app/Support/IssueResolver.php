@@ -53,39 +53,27 @@ final class IssueResolver
             return null;
         }
 
-        // The counters are incremented with an atomic update, so two
-        // ingests of the same error at the same time do not lose one
-        // of the occurrences.
-        DB::table('issues')->where('id', $issue->id)->increment('event_count');
-
-        DB::table('issues')->where('id', $issue->id)->update([
-            'last_seen_at' => now(),
-            'last_error_report_id' => $report->id,
-            'title' => $this->title($report),
-            'error_name' => $report->error_name,
-            'error_message' => $report->error_message,
-            'level' => $this->highestLevel($issue->level, $report->level),
-            'updated_at' => now(),
-        ]);
-
-        $this->countAffectedUser($issue, $report);
+        $this->countEvent($issue, $report);
 
         $this->attach($issue, $report);
+
+        $this->countAffectedUser($issue, $report);
 
         return $issue->fresh();
     }
 
     /**
-     * Find or create the issue of an event, without touching the counters.
+     * Attach an event to its issue and count it.
      *
-     * The backfill uses it: it groups the events that already exist and
-     * rebuilds the counters of the touched issues afterwards, so a
-     * backfill that runs twice does not count the same event twice.
+     * It is the path of the backfill. The event is counted and
+     * attached in the same unit of work, so an interrupted run does
+     * not leave events attached to an issue whose counters do not
+     * know about them.
      *
      * It answers null when the issue of the event was deleted, the
      * same way {@see resolve()} does.
      */
-    public function group(ErrorReport $report): ?Issue
+    public function groupAndCount(ErrorReport $report): ?Issue
     {
         $project = $report->project;
 
@@ -95,9 +83,122 @@ final class IssueResolver
             return null;
         }
 
+        $this->countEvent($issue, $report);
+
         $this->attach($issue, $report);
 
-        return $issue;
+        $this->countAffectedUser($issue, $report);
+
+        return $issue->fresh();
+    }
+
+    /**
+     * Count one event in its issue.
+     *
+     * The counters are incremented with an atomic update, so two
+     * ingests of the same error at the same time do not lose one of
+     * the occurrences. The level of the issue and its latest event
+     * are written with a condition on the stored values, so a
+     * concurrent ingest cannot lower the level of the issue nor leave
+     * it pointing at an older event.
+     */
+    private function countEvent(Issue $issue, ErrorReport $report): void
+    {
+        DB::table('issues')->where('id', $issue->id)->increment('event_count');
+
+        $this->raiseLevel($issue->id, $report->level);
+
+        $this->refreshLatestEvent($issue, $report);
+    }
+
+    /**
+     * Raise the level of an issue, never lower it.
+     *
+     * The comparison happens in the database: the update applies only
+     * when the stored level is less severe than the level of the
+     * event. Two concurrent ingests therefore agree on the most
+     * severe level, instead of the last one to write winning.
+     */
+    private function raiseLevel(int $issueId, ?string $level): void
+    {
+        $level = $level ?? 'error';
+        $weight = self::LEVEL_WEIGHT[$level] ?? self::LEVEL_WEIGHT['error'];
+
+        $lessSevere = [];
+
+        foreach (self::LEVEL_WEIGHT as $name => $currentWeight) {
+            if ($currentWeight < $weight) {
+                $lessSevere[] = $name;
+            }
+        }
+
+        DB::table('issues')
+            ->where('id', $issueId)
+            ->whereIn('level', $lessSevere)
+            ->update(['level' => $level, 'updated_at' => now()]);
+    }
+
+    /**
+     * Point an issue at its latest event.
+     *
+     * The update applies only when the event is newer than the one
+     * the issue points at, so an event that arrives late does not
+     * replace a newer one.
+     */
+    private function refreshLatestEvent(Issue $issue, ErrorReport $report): void
+    {
+        DB::table('issues')
+            ->where('id', $issue->id)
+            ->where(function ($query) use ($report) {
+                $query->whereNull('last_error_report_id')
+                    ->orWhere('last_error_report_id', '<', $report->id);
+            })
+            ->update([
+                'last_error_report_id' => $report->id,
+                'last_seen_at' => $report->created_at ?? now(),
+                'title' => $this->title($report),
+                'error_name' => $report->error_name,
+                'error_message' => $report->error_message,
+                'updated_at' => now(),
+            ]);
+    }
+
+    /**
+     * Rebuild the counters of the issues whose counters do not match
+     * their events.
+     *
+     * An interrupted backfill leaves the events attached to their
+     * issue without the counters rebuilt, and a rerun does not pick
+     * those events up again: they are attached. The repair puts the
+     * counters back where they belong, with one grouped query and one
+     * rebuild per issue that drifted.
+     *
+     * It answers how many issues it repaired.
+     */
+    public function repairCounters(): int
+    {
+        $drifted = DB::table('error_reports as events')
+            ->join('issues as issues', 'issues.id', '=', 'events.issue_id')
+            ->whereNotNull('events.issue_id')
+            ->whereNull('issues.deleted_at')
+            ->groupBy('events.issue_id', 'issues.event_count', 'issues.users_affected')
+            ->havingRaw('COUNT(*) <> issues.event_count OR COUNT(DISTINCT events.user_id) <> issues.users_affected')
+            ->pluck('events.issue_id');
+
+        $repaired = 0;
+
+        foreach ($drifted as $issueId) {
+            $issue = Issue::find($issueId);
+
+            if ($issue === null) {
+                continue;
+            }
+
+            $this->rebuild($issue);
+            $repaired++;
+        }
+
+        return $repaired;
     }
 
     /**
@@ -125,11 +226,9 @@ final class IssueResolver
             ->orderByDesc('id')
             ->first(['id', 'error_name', 'error_message', 'error_stack', 'error_type', 'level']);
 
-        $level = $issue->level;
-
-        foreach ((clone $events)->whereNotNull('level')->distinct()->pluck('level') as $eventLevel) {
-            $level = $this->highestLevel($level, $eventLevel);
-        }
+        $level = $this->levelOfEvents(
+            (clone $events)->whereNotNull('level')->distinct()->pluck('level')
+        );
 
         DB::table('issues')->where('id', $issue->id)->update([
             'event_count' => (int) ($stats->event_count ?? 0),
@@ -285,6 +384,24 @@ final class IssueResolver
             $report->error_stack,
             $report->error_type,
         );
+    }
+
+    /**
+     * The level of an issue from the levels of its events.
+     *
+     * The level of the issue is the most severe level of its events.
+     * The level that the issue had before is not a seed: a stale
+     * critical would keep the issue critical forever.
+     */
+    private function levelOfEvents(iterable $levels): string
+    {
+        $level = null;
+
+        foreach ($levels as $eventLevel) {
+            $level = $level === null ? $eventLevel : $this->highestLevel($level, $eventLevel);
+        }
+
+        return $level ?? 'error';
     }
 
     /**
