@@ -553,6 +553,207 @@ class IssueGroupingTest extends \Tests\TestCase
         $this->assertNull($report->fresh()->issue_id);
     }
 
+    public function test_the_rebuild_leaves_the_counters_and_the_pivot_untouched_when_the_pivot_fails(): void
+    {
+        $project = Project::factory()->create();
+
+        ErrorReport::factory()->count(2)->create([
+            'project_id' => $project->id,
+            'error_name' => 'TypeError',
+            'error_message' => 'must be of type int',
+            'error_stack' => self::STACK,
+            'user_id' => 5,
+        ]);
+
+        $this->artisan('glitchvy:backfill-issues')->assertSuccessful();
+
+        $issue = Issue::firstOrFail();
+
+        // The issue is broken on purpose: its counters do not match
+        // its events.
+        DB::table('issues')->where('id', $issue->id)->update([
+            'event_count' => 99,
+            'users_affected' => 99,
+        ]);
+
+        $failed = false;
+
+        // The insert of the pivot fails: the counters and the pivot of
+        // the issue are one unit of work, and a failed unit of work
+        // leaves the issue as it was.
+        DB::listen(function ($query) use (&$failed) {
+            if ($failed) {
+                return;
+            }
+
+            $sql = strtolower($query->sql);
+
+            if (! str_contains($sql, 'issue_users') || ! str_starts_with(ltrim($sql), 'insert')) {
+                return;
+            }
+
+            $failed = true;
+
+            throw new \RuntimeException('the pivot insert failed');
+        });
+
+        $failure = null;
+
+        try {
+            (new IssueResolver())->rebuild($issue);
+        } catch (\Throwable $exception) {
+            $failure = $exception;
+        }
+
+        $this->assertNotNull($failure, 'The rebuild should have failed.');
+        $this->assertSame(99, (int) $issue->fresh()->event_count);
+        $this->assertSame(99, (int) $issue->fresh()->users_affected);
+        $this->assertSame(1, DB::table('issue_users')->where('issue_id', $issue->id)->count());
+    }
+
+    public function test_the_rebuild_locks_the_issue_before_it_reads_the_aggregates(): void
+    {
+        $project = Project::factory()->create();
+
+        ErrorReport::factory()->count(2)->create([
+            'project_id' => $project->id,
+            'error_name' => 'TypeError',
+            'error_message' => 'must be of type int',
+            'error_stack' => self::STACK,
+        ]);
+
+        $this->artisan('glitchvy:backfill-issues')->assertSuccessful();
+
+        $issue = Issue::firstOrFail();
+
+        $queries = [];
+
+        DB::listen(function ($query) use (&$queries) {
+            $queries[] = strtolower($query->sql);
+        });
+
+        (new IssueResolver())->rebuild($issue);
+
+        $aggregates = null;
+
+        foreach ($queries as $index => $sql) {
+            if (str_contains($sql, 'error_reports')) {
+                $aggregates = $index;
+
+                break;
+            }
+        }
+
+        // The row of the issue is locked before the aggregates are
+        // read: a concurrent ingest waits for the rebuild instead of
+        // incrementing counters that the rebuild overwrites.
+        $this->assertStringContainsString('issues', $queries[0] ?? '');
+        $this->assertNotNull($aggregates);
+        $this->assertGreaterThan(0, $aggregates);
+    }
+
+    public function test_the_drift_detection_notices_a_missing_row_in_the_pivot_of_the_users(): void
+    {
+        $project = Project::factory()->create();
+
+        ErrorReport::factory()->create([
+            'project_id' => $project->id,
+            'error_name' => 'TypeError',
+            'error_message' => 'must be of type int',
+            'error_stack' => self::STACK,
+            'user_id' => 5,
+        ]);
+
+        ErrorReport::factory()->create([
+            'project_id' => $project->id,
+            'error_name' => 'TypeError',
+            'error_message' => 'must be of type int',
+            'error_stack' => self::STACK,
+            'user_id' => 7,
+        ]);
+
+        $this->artisan('glitchvy:backfill-issues')->assertSuccessful();
+
+        $issue = Issue::firstOrFail();
+
+        // The pivot of the affected users loses a row, but the counter
+        // of the issue still counts it: only the pivot says the truth.
+        DB::table('issue_users')->where('issue_id', $issue->id)->delete();
+
+        $this->assertContains($issue->id, (new IssueResolver())->driftedIssueIds());
+
+        // A rerun repairs the pivot of the issue.
+        $this->artisan('glitchvy:backfill-issues')->assertSuccessful();
+
+        $this->assertSame(2, DB::table('issue_users')->where('issue_id', $issue->id)->count());
+        $this->assertSame(2, (int) $issue->fresh()->users_affected);
+    }
+
+    public function test_the_backfill_of_a_project_does_not_repair_the_counters_of_the_other_projects(): void
+    {
+        $first = Project::factory()->create();
+        $second = Project::factory()->create();
+
+        ErrorReport::factory()->create([
+            'project_id' => $first->id,
+            'error_name' => 'TypeError',
+            'error_message' => 'must be of type int',
+            'error_stack' => self::STACK,
+        ]);
+
+        ErrorReport::factory()->create([
+            'project_id' => $second->id,
+            'error_name' => 'TypeError',
+            'error_message' => 'must be of type int',
+            'error_stack' => self::STACK,
+        ]);
+
+        $this->artisan('glitchvy:backfill-issues')->assertSuccessful();
+
+        // Both issues are broken: their counters do not match their
+        // events.
+        DB::table('issues')->update(['event_count' => 0]);
+
+        $this->artisan('glitchvy:backfill-issues', ['--project' => (string) $first->id])
+            ->assertSuccessful();
+
+        $issues = Issue::orderBy('id')->get();
+
+        $this->assertSame(1, (int) $issues[0]->event_count);
+        $this->assertSame(0, (int) $issues[1]->event_count);
+    }
+
+    public function test_the_dry_run_of_a_project_reports_only_the_drift_of_that_project(): void
+    {
+        $first = Project::factory()->create();
+        $second = Project::factory()->create();
+
+        ErrorReport::factory()->create([
+            'project_id' => $first->id,
+            'error_name' => 'TypeError',
+            'error_message' => 'must be of type int',
+            'error_stack' => self::STACK,
+        ]);
+
+        ErrorReport::factory()->create([
+            'project_id' => $second->id,
+            'error_name' => 'TypeError',
+            'error_message' => 'must be of type int',
+            'error_stack' => self::STACK,
+        ]);
+
+        $this->artisan('glitchvy:backfill-issues')->assertSuccessful();
+
+        DB::table('issues')->update(['event_count' => 0]);
+
+        $this->artisan('glitchvy:backfill-issues', [
+            '--project' => (string) $first->id,
+            '--dry-run' => true,
+        ])
+            ->expectsOutputToContain('would repair the counters of 1 issue(s)')
+            ->assertSuccessful();
+    }
+
     /**
      * Create an API key for the project and return its plaintext.
      */

@@ -51,7 +51,7 @@ class BackfillIssuesCommand extends Command
         // The drift of the counters is detected before anything is
         // written: the dry run reads it to tell the operator what it
         // would repair, without repairing anything.
-        $drifted = $resolver->driftedIssueIds();
+        $drifted = $this->driftedIssueIds($resolver, $project);
 
         $query = ErrorReport::query()
             ->whereNull('issue_id')
@@ -77,7 +77,12 @@ class BackfillIssuesCommand extends Command
         // repaired first: an interrupted run leaves the events
         // attached to their issue without their counters, and those
         // events are not picked up again (they are attached).
-        $repaired = $resolver->repairCounters();
+        //
+        // A run with --project repairs the counters of that project
+        // only: the drift of the other projects is not its business.
+        $repaired = $project === null
+            ? $resolver->repairCounters()
+            : $this->repairCounters($resolver, $drifted);
 
         if ($total === 0) {
             $this->info('No error reports to group.');
@@ -164,6 +169,52 @@ class BackfillIssuesCommand extends Command
         }
 
         return Project::where('name', $value)->orWhere('slug', $value)->first();
+    }
+
+    /**
+     * The issues of the project whose counters do not match their
+     * events.
+     *
+     * The drift of the other projects is neither reported nor
+     * repaired: a run with --project only touches that project.
+     *
+     * @return array<int, mixed>
+     */
+    private function driftedIssueIds(IssueResolver $resolver, ?Project $project): array
+    {
+        $ids = $resolver->driftedIssueIds();
+
+        if ($project === null) {
+            return $ids;
+        }
+
+        return Issue::whereIn('id', $ids)
+            ->where('project_id', $project->id)
+            ->pluck('id')
+            ->all();
+    }
+
+    /**
+     * Repair the counters of the given issues.
+     *
+     * @param  array<int, mixed>  $issueIds
+     */
+    private function repairCounters(IssueResolver $resolver, array $issueIds): int
+    {
+        $repaired = 0;
+
+        foreach ($issueIds as $issueId) {
+            $issue = Issue::find($issueId);
+
+            if ($issue === null) {
+                continue;
+            }
+
+            $resolver->rebuild($issue);
+            $repaired++;
+        }
+
+        return $repaired;
     }
 
     /**

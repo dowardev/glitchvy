@@ -209,6 +209,10 @@ final class IssueResolver
      * only: the dry run of the backfill asks for this list to tell the
      * operator what it would repair, without repairing anything.
      *
+     * The pivot of the affected users is part of the drift: a counter
+     * that matches the events while the pivot lost a row is a counter
+     * that lies, and a rerun has to notice it.
+     *
      * @return array<int, mixed>
      */
     public function driftedIssueIds(): array
@@ -218,7 +222,12 @@ final class IssueResolver
             ->whereNotNull('events.issue_id')
             ->whereNull('issues.deleted_at')
             ->groupBy('events.issue_id', 'issues.event_count', 'issues.users_affected')
-            ->havingRaw('COUNT(*) <> issues.event_count OR COUNT(DISTINCT events.user_id) <> issues.users_affected')
+            ->havingRaw(
+                'COUNT(*) <> issues.event_count'
+                .' OR COUNT(DISTINCT events.user_id) <> issues.users_affected'
+                .' OR COUNT(DISTINCT events.user_id) <> (SELECT COUNT(*) FROM issue_users'
+                .' WHERE issue_users.issue_id = events.issue_id)'
+            )
             ->pluck('events.issue_id')
             ->all();
     }
@@ -231,9 +240,40 @@ final class IssueResolver
      * issue is), so they are never loaded into the memory of the
      * process: only the counters, the latest event and the distinct
      * levels come out of the query.
+     *
+     * The rebuild is one unit of work: the counters and the pivot of
+     * the affected users are written inside a transaction, and the row
+     * of the issue is locked before the aggregates are read. A
+     * concurrent ingest waits for the rebuild instead of incrementing
+     * counters that the rebuild is about to overwrite, and a failed
+     * rebuild leaves the issue as it was.
      */
     public function rebuild(Issue $issue): void
     {
+        DB::transaction(function () use ($issue): void {
+            $this->rebuildLocked($issue);
+        });
+    }
+
+    /**
+     * Recompute the counters of an issue inside the transaction of the
+     * rebuild.
+     */
+    private function rebuildLocked(Issue $issue): void
+    {
+        // The row of the issue is locked before the aggregates are
+        // read: an ingest that arrives while the rebuild runs waits
+        // for it, and its increment lands on the counters that the
+        // rebuild wrote.
+        $locked = DB::table('issues')
+            ->where('id', $issue->id)
+            ->lockForUpdate()
+            ->first();
+
+        if ($locked === null) {
+            return;
+        }
+
         $events = ErrorReport::query()->where('issue_id', $issue->id);
 
         $stats = (clone $events)
@@ -375,6 +415,10 @@ final class IssueResolver
      *
      * The pivot is written in batches, so an issue with a lot of
      * affected users does not build one huge statement.
+     *
+     * It runs inside the transaction of the rebuild: a failed insert
+     * leaves the previous pivot and the counters of the issue
+     * untouched.
      */
     private function rebuildAffectedUsers(Issue $issue): void
     {

@@ -111,15 +111,28 @@ class IngestController extends Controller
 
                 return $report;
             });
-        } catch (UniqueConstraintViolationException) {
+        } catch (UniqueConstraintViolationException $exception) {
+            // The unique index of the event id covers the whole table,
+            // not one project, so the row that collides can belong to
+            // another project. The answer depends on which one it is:
+            // the same project is a retry, another project is a
+            // conflict the client has to resolve.
+            $existing = ErrorReport::where('event_id', $validated['event_id'])->first();
+
+            if ($existing === null) {
+                throw $exception;
+            }
+
+            if ((int) $existing->project_id !== (int) $project->id) {
+                return response()->json([
+                    'message' => 'The event_id is already in use by another project.',
+                ], 409);
+            }
+
             // Two SDK instances both sent the same event_id in parallel
             // and both lost the existing-row check above. Re-read the
             // winning row and respond with 200 so the client stops
             // retrying.
-            $existing = ErrorReport::where('project_id', $project->id)
-                ->where('event_id', $validated['event_id'])
-                ->firstOrFail();
-
             return response()->json([
                 'id' => $existing->id,
                 'event_id' => $existing->event_id,
