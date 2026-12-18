@@ -205,19 +205,21 @@ final class IssueResolver
     /**
      * The issues whose counters do not match their events.
      *
-     * The drift is detected with one grouped query and it is read
-     * only: the dry run of the backfill asks for this list to tell the
-     * operator what it would repair, without repairing anything.
+     * The drift is detected with read only queries and the dry run of
+     * the backfill asks for this list to tell the operator what it
+     * would repair, without repairing anything.
      *
      * The pivot of the affected users is part of the drift: a counter
      * that matches the events while the pivot lost a row is a counter
-     * that lies, and a rerun has to notice it.
+     * that lies, and a rerun has to notice it. The pivot is compared
+     * by identity and not by number of rows, because a pivot that
+     * keeps the rows and replaces a user with another one lies too.
      *
      * @return array<int, mixed>
      */
     public function driftedIssueIds(): array
     {
-        return DB::table('error_reports as events')
+        $counterDrift = DB::table('error_reports as events')
             ->join('issues as issues', 'issues.id', '=', 'events.issue_id')
             ->whereNotNull('events.issue_id')
             ->whereNull('issues.deleted_at')
@@ -225,11 +227,51 @@ final class IssueResolver
             ->havingRaw(
                 'COUNT(*) <> issues.event_count'
                 .' OR COUNT(DISTINCT events.user_id) <> issues.users_affected'
-                .' OR COUNT(DISTINCT events.user_id) <> (SELECT COUNT(*) FROM issue_users'
-                .' WHERE issue_users.issue_id = events.issue_id)'
             )
             ->pluck('events.issue_id')
             ->all();
+
+        return array_values(array_unique(array_merge($counterDrift, $this->pivotDriftIssueIds())));
+    }
+
+    /**
+     * The issues whose pivot of affected users does not match the
+     * users of their events.
+     *
+     * The two queries look for the same drift from both sides: a row
+     * of the pivot without an event of that user, and an event of a
+     * user without a row of the pivot.
+     */
+    private function pivotDriftIssueIds(): array
+    {
+        $rowsWithoutEvent = DB::table('issue_users')
+            ->join('issues', 'issues.id', '=', 'issue_users.issue_id')
+            ->whereNull('issues.deleted_at')
+            ->whereNotExists(function ($query): void {
+                $query->select(DB::raw(1))
+                    ->from('error_reports as pivot_events')
+                    ->whereColumn('pivot_events.issue_id', 'issue_users.issue_id')
+                    ->whereColumn('pivot_events.user_id', 'issue_users.user_id');
+            })
+            ->distinct()
+            ->pluck('issue_users.issue_id')
+            ->all();
+
+        $usersWithoutRow = DB::table('error_reports as affected_events')
+            ->join('issues', 'issues.id', '=', 'affected_events.issue_id')
+            ->whereNull('issues.deleted_at')
+            ->whereNotNull('affected_events.user_id')
+            ->whereNotExists(function ($query): void {
+                $query->select(DB::raw(1))
+                    ->from('issue_users')
+                    ->whereColumn('issue_users.issue_id', 'affected_events.issue_id')
+                    ->whereColumn('issue_users.user_id', 'affected_events.user_id');
+            })
+            ->distinct()
+            ->pluck('affected_events.issue_id')
+            ->all();
+
+        return array_merge($rowsWithoutEvent, $usersWithoutRow);
     }
 
     /**

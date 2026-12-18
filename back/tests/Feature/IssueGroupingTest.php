@@ -652,6 +652,40 @@ class IssueGroupingTest extends \Tests\TestCase
         $this->assertGreaterThan(0, $aggregates);
     }
 
+    public function test_the_drift_detection_notices_a_pivot_with_another_user(): void
+    {
+        $project = Project::factory()->create();
+
+        foreach ([5, 7] as $userId) {
+            ErrorReport::factory()->create([
+                'project_id' => $project->id,
+                'error_name' => 'TypeError',
+                'error_message' => 'must be of type int',
+                'error_stack' => self::STACK,
+                'user_id' => $userId,
+            ]);
+        }
+
+        $this->artisan('glitchvy:backfill-issues')->assertSuccessful();
+
+        $issue = Issue::firstOrFail();
+
+        // The pivot of the affected users keeps the number of rows but
+        // replaces a user with another one: the counters still look
+        // fine, only the identities say the truth.
+        DB::table('issue_users')->where('issue_id', $issue->id)->where('user_id', 7)->update(['user_id' => 9]);
+
+        $this->assertContains($issue->id, (new IssueResolver())->driftedIssueIds());
+
+        // A rerun repairs the pivot of the issue.
+        $this->artisan('glitchvy:backfill-issues')->assertSuccessful();
+
+        $users = DB::table('issue_users')->where('issue_id', $issue->id)->pluck('user_id')->all();
+
+        $this->assertEqualsCanonicalizing([5, 7], $users);
+        $this->assertSame(2, (int) $issue->fresh()->users_affected);
+    }
+
     public function test_the_drift_detection_notices_a_missing_row_in_the_pivot_of_the_users(): void
     {
         $project = Project::factory()->create();
