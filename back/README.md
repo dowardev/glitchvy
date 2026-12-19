@@ -275,6 +275,9 @@ php artisan glitchvy:demo-data
 
 # With another password for the demo admin
 php artisan glitchvy:demo-data --password=mi-clave
+
+# Seed another connection on purpose (the default is the sandbox)
+php artisan glitchvy:demo-data --database=sqlite
 ```
 
 **Demo data:** `glitchvy:demo-data` seeds a sandbox project (`demo-app`) with
@@ -286,15 +289,34 @@ command says so when the published default is the one in use. The password is
 never printed: it is read from the option, from the environment or from the
 default, in that order.
 
+**The demo lives in its own sandbox.** By default the command writes in the
+`demo` connection, a SQLite file of its own (`back/database/demo.sqlite`), and
+never in the database that the application uses. The first run creates the file
+and its schema. To see the demo in the SPA:
+
+```bash
+cd back
+php artisan glitchvy:demo-data
+DB_CONNECTION=sqlite DB_DATABASE=$(pwd)/database/demo.sqlite php artisan serve --port=8000
+
+# in another terminal
+cd front && pnpm dev
+```
+
+The SPA proxies the API to `http://localhost:8000` by default, so it shows the
+demo project, its 7 issues and its 100 events without any further setting. Use
+`--database=<connection>` to seed another connection on purpose.
+
 The command only rewrites the rows of the demo project, so it can be run as many
 times as needed without duplicating the data, and it never touches the data of
-another project. It writes to the configured database: run it against a local
-sandbox database, never against production.
+another project.
 
 The command refuses to run instead of guessing when something is not a sandbox:
 
 - it does nothing in the `production` environment;
 - it does nothing when the `--password` option is empty;
+- it does nothing when the `--database` option is empty or names a connection
+  that does not exist;
 - it does nothing when the slug `demo-app` belongs to a project of another
   owner, or when the account `demo@glitchvy.test` exists without owning the
   demo project, because the rebuild would destroy data that is not the demo one;

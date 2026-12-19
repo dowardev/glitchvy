@@ -11,6 +11,7 @@ use App\Models\Project;
 use App\Models\User;
 use Database\Seeders\DemoIssueDataSeeder;
 use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Tests\TestCase;
 
@@ -27,7 +28,7 @@ class SeedDemoDataCommandTest extends TestCase
 
     public function test_it_seeds_the_demo_admin_and_project(): void
     {
-        $exitCode = Artisan::call('glitchvy:demo-data');
+        $exitCode = $this->seedDemo();
 
         $this->assertEquals(0, $exitCode);
         $this->assertStringContainsString(DemoIssueDataSeeder::ADMIN_EMAIL, Artisan::output());
@@ -45,7 +46,7 @@ class SeedDemoDataCommandTest extends TestCase
 
     public function test_it_groups_every_event_into_an_issue(): void
     {
-        Artisan::call('glitchvy:demo-data');
+        $this->seedDemo();
 
         $project = Project::where('slug', DemoIssueDataSeeder::PROJECT_SLUG)->first();
 
@@ -75,7 +76,7 @@ class SeedDemoDataCommandTest extends TestCase
 
     public function test_the_demo_covers_every_triage_status(): void
     {
-        Artisan::call('glitchvy:demo-data');
+        $this->seedDemo();
 
         $project = Project::where('slug', DemoIssueDataSeeder::PROJECT_SLUG)->first();
 
@@ -97,13 +98,13 @@ class SeedDemoDataCommandTest extends TestCase
 
     public function test_it_can_be_run_twice_without_duplicating_the_data(): void
     {
-        Artisan::call('glitchvy:demo-data');
+        $this->seedDemo();
 
         $project = Project::where('slug', DemoIssueDataSeeder::PROJECT_SLUG)->first();
         $events = ErrorReport::where('project_id', $project->id)->count();
         $issues = Issue::where('project_id', $project->id)->count();
 
-        Artisan::call('glitchvy:demo-data');
+        $this->seedDemo();
 
         $this->assertSame($events, ErrorReport::where('project_id', $project->id)->count());
         $this->assertSame($issues, Issue::where('project_id', $project->id)->count());
@@ -114,7 +115,7 @@ class SeedDemoDataCommandTest extends TestCase
         $project = Project::factory()->create();
         $event = ErrorReport::factory()->create(['project_id' => $project->id]);
 
-        Artisan::call('glitchvy:demo-data');
+        $this->seedDemo();
 
         $this->assertDatabaseHas('error_reports', ['id' => $event->id]);
         $this->assertSame(1, ErrorReport::where('project_id', $project->id)->count());
@@ -123,7 +124,7 @@ class SeedDemoDataCommandTest extends TestCase
 
     public function test_it_accepts_a_password(): void
     {
-        Artisan::call('glitchvy:demo-data', ['--password' => 'otra-clave']);
+        $this->seedDemo(['--password' => 'otra-clave']);
 
         $admin = User::where('email', DemoIssueDataSeeder::ADMIN_EMAIL)->first();
 
@@ -133,7 +134,7 @@ class SeedDemoDataCommandTest extends TestCase
 
     public function test_it_never_prints_the_password(): void
     {
-        Artisan::call('glitchvy:demo-data', ['--password' => 'otra-clave']);
+        $this->seedDemo(['--password' => 'otra-clave']);
 
         $output = Artisan::output();
 
@@ -150,7 +151,7 @@ class SeedDemoDataCommandTest extends TestCase
         ]);
         $event = ErrorReport::factory()->create(['project_id' => $project->id]);
 
-        $exitCode = Artisan::call('glitchvy:demo-data');
+        $exitCode = $this->seedDemo();
 
         $this->assertSame(1, $exitCode);
 
@@ -167,7 +168,7 @@ class SeedDemoDataCommandTest extends TestCase
             'password' => Hash::make('la-clave-de-otro'),
         ]);
 
-        $exitCode = Artisan::call('glitchvy:demo-data');
+        $exitCode = $this->seedDemo();
 
         $this->assertSame(1, $exitCode);
         $this->assertTrue(Hash::check('la-clave-de-otro', $user->fresh()->password));
@@ -175,7 +176,7 @@ class SeedDemoDataCommandTest extends TestCase
 
     public function test_it_refuses_an_empty_password(): void
     {
-        $exitCode = Artisan::call('glitchvy:demo-data', ['--password' => '']);
+        $exitCode = $this->seedDemo(['--password' => '']);
 
         $this->assertSame(1, $exitCode);
         $this->assertNull(User::where('email', DemoIssueDataSeeder::ADMIN_EMAIL)->first());
@@ -238,7 +239,7 @@ class SeedDemoDataCommandTest extends TestCase
      */
     private function runDemoDataAndExpectAFailure(): void
     {
-        $exitCode = Artisan::call('glitchvy:demo-data');
+        $exitCode = $this->seedDemo();
 
         $this->assertSame(1, $exitCode);
     }
@@ -248,7 +249,7 @@ class SeedDemoDataCommandTest extends TestCase
         $this->app['env'] = 'production';
 
         try {
-            $exitCode = Artisan::call('glitchvy:demo-data');
+            $exitCode = $this->seedDemo();
         } finally {
             // The environment goes back to the one of the suite, so
             // the teardown of the database does not run in production.
@@ -258,5 +259,78 @@ class SeedDemoDataCommandTest extends TestCase
         $this->assertSame(1, $exitCode);
         $this->assertNull(User::where('email', DemoIssueDataSeeder::ADMIN_EMAIL)->first());
         $this->assertNull(Project::where('slug', DemoIssueDataSeeder::PROJECT_SLUG)->first());
+    }
+
+    /**
+     * Run the demo command against the database of the suite.
+     *
+     * The command seeds the isolated sandbox by default, so the tests
+     * that assert on the demo data have to name the connection they
+     * want to write in.
+     *
+     * @param  array<string, string>  $parameters
+     */
+    private function seedDemo(array $parameters = []): int
+    {
+        return Artisan::call('glitchvy:demo-data', array_merge(['--database' => 'sqlite'], $parameters));
+    }
+
+    /**
+     * The demo must land in the isolated sandbox by default.
+     *
+     * The sandbox is a SQLite file that belongs to the demo, so
+     * running the command never writes in the database that the
+     * application uses.
+     */
+    public function test_it_seeds_the_isolated_sandbox_by_default(): void
+    {
+        $sandbox = storage_path('framework/testing/demo-sandbox.sqlite');
+
+        @mkdir(dirname($sandbox), 0777, true);
+        @unlink($sandbox);
+
+        $this->app['config']->set('database.connections.demo.database', $sandbox);
+
+        try {
+            $exitCode = Artisan::call('glitchvy:demo-data');
+
+            $this->assertSame(0, $exitCode);
+
+            $sandboxDatabase = DB::connection('demo');
+
+            $this->assertSame(1, $sandboxDatabase->table('projects')->where('slug', DemoIssueDataSeeder::PROJECT_SLUG)->count());
+            $this->assertSame(7, $sandboxDatabase->table('issues')->count());
+            $this->assertSame(100, $sandboxDatabase->table('error_reports')->count());
+
+            // The database of the application is untouched.
+            $this->assertNull(Project::where('slug', DemoIssueDataSeeder::PROJECT_SLUG)->first());
+
+            // The default connection goes back to the one of the suite.
+            $this->assertSame('sqlite', $this->app['config']->get('database.default'));
+
+            // The output says how to run the application against the sandbox.
+            $output = Artisan::output();
+
+            $this->assertStringContainsString('DB_DATABASE', $output);
+            $this->assertStringContainsString('demo@glitchvy.test', $output);
+        } finally {
+            @unlink($sandbox);
+        }
+    }
+
+    public function test_it_refuses_an_unknown_database_connection(): void
+    {
+        $exitCode = Artisan::call('glitchvy:demo-data', ['--database' => 'does-not-exist']);
+
+        $this->assertSame(1, $exitCode);
+        $this->assertStringContainsString('does-not-exist', Artisan::output());
+    }
+
+    public function test_it_refuses_an_empty_database_connection(): void
+    {
+        $exitCode = Artisan::call('glitchvy:demo-data', ['--database' => '']);
+
+        $this->assertSame(1, $exitCode);
+        $this->assertStringContainsString('--database', Artisan::output());
     }
 }
