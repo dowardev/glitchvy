@@ -269,7 +269,23 @@ php artisan glitchvy:backfill-issues
 
 # Only the events of one project (dry run)
 php artisan glitchvy:backfill-issues --project=my-app --dry-run
+
+# Seed a demo project with grouped error data (local sandbox)
+php artisan glitchvy:demo-data
+
+# With another password for the demo admin
+php artisan glitchvy:demo-data --password=mi-clave
 ```
+
+**Demo data:** `glitchvy:demo-data` seeds a sandbox project (`demo-app`) with
+100 events of 7 different failures, grouped into 7 issues, and the admin that
+owns it, so the SPA has something real to show. The login is
+`demo@glitchvy.test` / `demo1234`; the password can be changed with
+`--password` or with the `GLITCHVY_DEMO_PASSWORD` environment variable. The
+command only rewrites the rows of the demo project, so it can be run as many
+times as needed without duplicating the data, and it never touches the data of
+another project. It writes to the configured database: run it against a local
+sandbox database, never against production.
 
 The prune command is scheduled daily (`Schedule::command('glitchvy:prune')->daily()`),
 so run `php artisan schedule:work` on the server.

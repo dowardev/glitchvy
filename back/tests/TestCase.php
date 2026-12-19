@@ -8,6 +8,7 @@ use App\Console\Commands\BackfillIssuesCommand;
 use App\Console\Commands\CreateApiKeyCommand;
 use App\Console\Commands\CreateProjectCommand;
 use App\Console\Commands\PruneErrorsCommand;
+use App\Console\Commands\SeedDemoDataCommand;
 use App\Providers\GlitchvyServiceProvider;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Orchestra\Testbench\TestCase as OrchestraTestCase;
@@ -28,6 +29,7 @@ abstract class TestCase extends OrchestraTestCase
             CreateProjectCommand::class,
             CreateApiKeyCommand::class,
             BackfillIssuesCommand::class,
+            SeedDemoDataCommand::class,
         ]);
     }
 
