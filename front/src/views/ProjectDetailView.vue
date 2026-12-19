@@ -56,7 +56,7 @@
           </ion-card-content>
         </ion-card>
 
-        <ErrorListView :projectId="project.id" />
+        <IssueListView :projectId="project.id" />
       </template>
     </ion-content>
 
@@ -99,7 +99,7 @@ import {
 import { onMounted, watch, ref, computed } from 'vue';
 import { addOutline, keyOutline } from 'ionicons/icons';
 import { useProjectsStore } from '@/stores/projects';
-import ErrorListView from './ErrorListView.vue';
+import IssueListView from './IssueListView.vue';
 import ApiKeyCreateModal from '@/components/ApiKeyCreateModal.vue';
 
 interface Props {

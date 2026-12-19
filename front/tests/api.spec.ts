@@ -194,6 +194,56 @@ describe('api client', () => {
     expect(url).toBe('/api/glitchvy/errors/123/screenshot')
   })
 
+  it('builds query params for listIssues', async () => {
+    const { api } = await loadClient()
+    mockFetch.mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({ data: [], next_cursor: null, prev_cursor: null }),
+    })
+
+    await api.listIssues({ level: 'error', status: 'open', search: 'test', project_id: 1, sort: 'count', cursor: 'abc', per_page: 10 })
+
+    expect(mockFetch).toHaveBeenCalledWith(
+      '/api/glitchvy/issues?level=error&status=open&search=test&project_id=1&sort=count&cursor=abc&per_page=10',
+      expect.any(Object)
+    )
+  })
+
+  it('gets an issue by id', async () => {
+    const { api } = await loadClient()
+    mockFetch.mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({ id: 1, events: [], events_truncated: false }),
+    })
+
+    await api.getIssue(7)
+
+    expect(mockFetch).toHaveBeenCalledWith('/api/glitchvy/issues/7', expect.any(Object))
+  })
+
+  it('updates the status of an issue with a PATCH', async () => {
+    const { api } = await loadClient()
+    mockFetch.mockImplementation(async (url: string) => {
+      if (url === '/api/glitchvy/csrf-cookie') {
+        document.cookie = 'XSRF-TOKEN=token-value; path=/'
+        return { ok: true, status: 204 }
+      }
+      return { ok: true, status: 200, json: async () => ({ id: 1, status: 'resolved' }) }
+    })
+
+    await api.updateIssueStatus(1, 'resolved')
+
+    const updateCall = mockFetch.mock.calls.find(([url]) => url === '/api/glitchvy/issues/1/status')
+    expect(updateCall).toBeDefined()
+    const [, options] = updateCall!
+    expect(options).toEqual(expect.objectContaining({
+      method: 'PATCH',
+      body: JSON.stringify({ status: 'resolved' }),
+      credentials: 'include',
+    }))
+    expect(options.headers['X-XSRF-TOKEN']).toBe('token-value')
+  })
+
   it('handles missing error response body', async () => {
     const { api } = await loadClient()
     mockFetch.mockResolvedValue({

@@ -269,6 +269,60 @@ class IngestControllerTest extends \Tests\TestCase
         $this->assertSame('[REDACTED]', $stored);
     }
 
+    public function test_the_ingest_answers_a_repeated_event_of_the_same_project_as_deduplicated(): void
+    {
+        [$project, $plainKey] = $this->createProjectWithKey();
+
+        $payload = [
+            'event_id' => Str::uuid()->toString(),
+            'environment' => 'production',
+            'error_name' => 'TestError',
+            'error_message' => 'Test message',
+        ];
+
+        $this->withHeaders([
+            'Authorization' => 'Bearer '.$plainKey,
+        ])->postJson('/api/glitchvy/errors', $payload)->assertStatus(201);
+
+        $response = $this->withHeaders([
+            'Authorization' => 'Bearer '.$plainKey,
+        ])->postJson('/api/glitchvy/errors', $payload);
+
+        $response->assertStatus(200);
+        $response->assertJsonPath('deduplicated', true);
+        $this->assertSame(1, ErrorReport::where('project_id', $project->id)->count());
+    }
+
+    public function test_the_ingest_reports_a_conflict_when_the_event_id_belongs_to_another_project(): void
+    {
+        [$firstProject, $firstKey] = $this->createProjectWithKey();
+        [$secondProject, $secondKey] = $this->createProjectWithKey();
+
+        $payload = [
+            'event_id' => Str::uuid()->toString(),
+            'environment' => 'production',
+            'error_name' => 'TestError',
+            'error_message' => 'Test message',
+        ];
+
+        $this->withHeaders([
+            'Authorization' => 'Bearer '.$firstKey,
+        ])->postJson('/api/glitchvy/errors', $payload)->assertStatus(201);
+
+        // The event id is unique in the whole table, not per project, so
+        // the second project collides with a row that is not its own.
+        $response = $this->withHeaders([
+            'Authorization' => 'Bearer '.$secondKey,
+        ])->postJson('/api/glitchvy/errors', $payload);
+
+        $response->assertStatus(409);
+
+        // The event of the first project is untouched and the second
+        // project stored nothing.
+        $this->assertSame(1, ErrorReport::where('project_id', $firstProject->id)->count());
+        $this->assertSame(0, ErrorReport::where('project_id', $secondProject->id)->count());
+    }
+
     /**
      * Create a project with an API key and return both.
      */

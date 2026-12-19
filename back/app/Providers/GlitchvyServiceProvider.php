@@ -4,6 +4,7 @@
 
 namespace App\Providers;
 
+use App\Console\Commands\BackfillIssuesCommand;
 use App\Console\Commands\CreateAdminCommand;
 use App\Console\Commands\CreateApiKeyCommand;
 use App\Console\Commands\CreateProjectCommand;
@@ -33,6 +34,7 @@ class GlitchvyServiceProvider extends ServiceProvider
             CreateProjectCommand::class,
             CreateApiKeyCommand::class,
             CreateAdminCommand::class,
+            BackfillIssuesCommand::class,
         ]);
     }
 

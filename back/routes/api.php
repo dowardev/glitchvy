@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use App\Http\Controllers\AdminErrorController;
+use App\Http\Controllers\AdminIssueController;
 use App\Http\Controllers\AdminProjectController;
 use App\Http\Controllers\AdminScreenshotController;
 use App\Http\Controllers\AuthController;
@@ -34,6 +35,14 @@ Route::middleware([EnsureFrontendRequestsAreStateful::class, 'auth:sanctum'])->p
     Route::get('errors/{id}/screenshot', [AdminScreenshotController::class, 'show'])
         ->whereNumber('id')
         ->name('glitchvy.screenshot.show');
+
+    Route::get('issues', [AdminIssueController::class, 'index'])->name('glitchvy.issues.index');
+    Route::get('issues/{id}', [AdminIssueController::class, 'show'])
+        ->whereNumber('id')
+        ->name('glitchvy.issues.show');
+    Route::patch('issues/{id}/status', [AdminIssueController::class, 'updateStatus'])
+        ->whereNumber('id')
+        ->name('glitchvy.issues.status');
 });
 
 Route::middleware([EnsureFrontendRequestsAreStateful::class, 'auth:sanctum'])->group(function () {

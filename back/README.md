@@ -6,6 +6,7 @@ Sentry-like error reporting SaaS server built with Laravel 13+. Multi-tenant, AP
 
 - **Multi-tenant**: Projects isolated by API keys
 - **Error ingestion**: REST API for error reports with rich metadata
+- **Issue grouping**: The events are grouped into issues on the server, with a fingerprint that survives a deploy, so the triage happens on problems and not on a stream of events
 - **Screenshot support**: Upload and serve error screenshots
 - **Admin API**: Sanctum-authenticated endpoints for project/key/error management
 - **CLI commands**: Project creation, API key generation, error pruning
@@ -178,6 +179,9 @@ sends a first-party origin can revoke its token instead of getting a `419`.
 | `GET` | `/api/glitchvy/errors/{id}` | Show error with screenshots |
 | `PATCH` | `/api/glitchvy/errors/{id}/status` | Update status (open/in_progress/resolved/ignored) |
 | `GET` | `/api/glitchvy/errors/{id}/screenshot` | Download screenshot |
+| `GET` | `/api/glitchvy/issues` | List issues (cursor paginated, filterable, sortable) |
+| `GET` | `/api/glitchvy/issues/{id}` | Show an issue with its latest events |
+| `PATCH` | `/api/glitchvy/issues/{id}/status` | Update the status of an issue (open/in_progress/resolved/ignored/archived) |
 | `GET` | `/api/projects` | List the projects of the authenticated admin |
 | `POST` | `/api/projects` | Create project (owned by the authenticated admin) |
 | `GET` | `/api/projects/{id}/api-keys` | List the API keys of a project |
@@ -203,9 +207,45 @@ listing holds only the reports of the projects the authenticated admin owns
 `404`, not a `403`, on the detail, the status update and the screenshot
 download.
 
+**Issue ownership:** the issue endpoints follow the same rule. An issue belongs
+to a project, so an issue of a project of another admin is a `404` on the list
+(it is simply not in it), on the detail and on the status update.
+
 **Query parameters for `/api/glitchvy/errors`:**
 - `environment`, `status`, `level`, `project_id`, `search`, `per_page` (`limit`
   is accepted as an alias)
+
+**Issue grouping:** every ingested event is resolved into an issue, inside the
+same transaction that writes the event. The key of the group is a fingerprint
+computed on the server from the error type and the normalized top frames of the
+stack trace: it survives a deploy (no line numbers, no timestamps, no addresses)
+and it does not depend on the client, so a consumer that does not use the SDK
+gets the same groups. An issue holds the number of events, the number of
+affected users (counted exactly, through a pivot of the distinct users), the
+level of the most severe event and the first and the last time it was seen.
+
+The events that already existed are grouped with:
+
+```bash
+php artisan glitchvy:backfill-issues
+```
+
+The command is idempotent: it rebuilds the counters of the issues it touches,
+so running it twice does not count the same event twice. It accepts `--project`
+to group the events of one project only (by id, by name or by slug) and
+`--dry-run` to see what it would do. The repair of the drifted counters follows
+the same scope: a run with `--project` repairs the issues of that project only,
+and its dry run reports only their drift. A numeric `--project` selects the project
+with that id first, so a project whose name or slug is a number never shadows
+it; when no project has that id, the value is matched as a name or a slug. The
+dry run is a preview: it writes
+nothing, and it reports the counters it would repair. A project that does not
+exist is an error: the command stops and says so, instead of grouping nothing and
+reporting success.
+
+**Query parameters for `/api/glitchvy/issues`:**
+- `status`, `level`, `project_id`, `search`, `per_page`, and `sort` (`count`,
+  `users_affected`, `first_seen_at` or `last_seen_at`, which is the default)
 
 ## CLI Commands
 
@@ -223,7 +263,43 @@ php artisan glitchvy:prune --days=30 --dry-run
 
 # Actually prune (defaults to GLITCHVY_RETENTION_DAYS)
 php artisan glitchvy:prune
+
+# Group the existing error reports into issues (idempotent)
+php artisan glitchvy:backfill-issues
+
+# Only the events of one project (dry run)
+php artisan glitchvy:backfill-issues --project=my-app --dry-run
+
+# Seed a demo project with grouped error data (local sandbox)
+php artisan glitchvy:demo-data
+
+# With another password for the demo admin
+php artisan glitchvy:demo-data --password=mi-clave
 ```
+
+**Demo data:** `glitchvy:demo-data` seeds a sandbox project (`demo-app`) with
+100 events of 7 different failures, grouped into 7 issues, and the admin that
+owns it, so the SPA has something real to show. The login is
+`demo@glitchvy.test` / `demo1234`; the password can be changed with
+`--password` or with the `GLITCHVY_DEMO_PASSWORD` environment variable, and the
+command says so when the published default is the one in use. The password is
+never printed: it is read from the option, from the environment or from the
+default, in that order.
+
+The command only rewrites the rows of the demo project, so it can be run as many
+times as needed without duplicating the data, and it never touches the data of
+another project. It writes to the configured database: run it against a local
+sandbox database, never against production.
+
+The command refuses to run instead of guessing when something is not a sandbox:
+
+- it does nothing in the `production` environment;
+- it does nothing when the `--password` option is empty;
+- it does nothing when the slug `demo-app` belongs to a project of another
+  owner, or when the account `demo@glitchvy.test` exists without owning the
+  demo project, because the rebuild would destroy data that is not the demo one;
+- the wipe and the rebuild happen in one transaction, so a failure leaves the
+  demo project as it was.
 
 The prune command is scheduled daily (`Schedule::command('glitchvy:prune')->daily()`),
 so run `php artisan schedule:work` on the server.

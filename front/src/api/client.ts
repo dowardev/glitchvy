@@ -3,6 +3,10 @@
 
 import type {
   Status,
+  IssueStatus,
+  IssueSummary,
+  IssueDetail,
+  IssueFilters,
   ErrorReportSummary,
   ErrorReportDetail,
   CursorPage,
@@ -248,6 +252,33 @@ export const api = {
 
   screenshotUrl(id: number): string {
     return `${API_BASE}/glitchvy/errors/${id}/screenshot`
+  },
+
+  // Issues (admin view): /api/glitchvy/issues/*
+  async listIssues(filters: IssueFilters = {}): Promise<CursorPage<IssueSummary>> {
+    const params = new URLSearchParams()
+    if (filters.level) params.set('level', filters.level)
+    if (filters.status) params.set('status', filters.status)
+    if (filters.search) params.set('search', filters.search)
+    if (filters.project_id) params.set('project_id', String(filters.project_id))
+    if (filters.sort) params.set('sort', filters.sort)
+    if (filters.cursor) params.set('cursor', filters.cursor)
+    if (filters.per_page) params.set('per_page', String(filters.per_page))
+
+    const query = params.toString()
+    const endpoint = `/glitchvy/issues${query ? `?${query}` : ''}`
+    return request<CursorPage<IssueSummary>>(endpoint)
+  },
+
+  async getIssue(id: number): Promise<IssueDetail> {
+    return request<IssueDetail>(`/glitchvy/issues/${id}`)
+  },
+
+  async updateIssueStatus(id: number, status: IssueStatus): Promise<IssueSummary> {
+    return request<IssueSummary>(`/glitchvy/issues/${id}/status`, {
+      method: 'PATCH',
+      body: JSON.stringify({ status }),
+    })
   },
 }
 

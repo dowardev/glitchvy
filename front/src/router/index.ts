@@ -46,6 +46,20 @@ const routes: Array<RouteRecordRaw> = [
     // Same as ProjectDetail: the params arrive as props.
     props: true,
     meta: { requiresAuth: true }
+  },
+  {
+    path: '/issues',
+    name: 'Issues',
+    component: () => import('@/views/IssueListView.vue'),
+    meta: { requiresAuth: true }
+  },
+  {
+    path: '/issues/:id(\\d+)',
+    name: 'IssueDetail',
+    component: () => import('@/views/IssueDetailView.vue'),
+    // Same as ErrorDetail: the params arrive as props.
+    props: true,
+    meta: { requiresAuth: true }
   }
 ]
 

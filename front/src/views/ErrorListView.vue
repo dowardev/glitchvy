@@ -6,6 +6,11 @@
     <ion-header>
       <ion-toolbar>
         <ion-title>Errores</ion-title>
+        <ion-buttons slot="end">
+          <ion-button @click="goToIssues">
+            <ion-icon slot="icon-only" :icon="bugOutline" />
+          </ion-button>
+        </ion-buttons>
       </ion-toolbar>
     </ion-header>
 
@@ -69,6 +74,7 @@
 <script setup lang="ts">
 import {
   IonButton,
+  IonButtons,
   IonContent,
   IonHeader,
   IonIcon,
@@ -80,6 +86,7 @@ import {
   IonTitle,
   IonToolbar,
 } from '@ionic/vue';
+import { useIonRouter } from '@ionic/vue';
 import { onMounted, watch, ref } from 'vue';
 import { alertCircleOutline, bugOutline, chevronBackOutline, chevronForwardOutline } from 'ionicons/icons';
 import { useErrorsStore } from '@/stores/errors';
@@ -88,6 +95,7 @@ import ErrorFilters from '@/components/ErrorFilters.vue';
 import type { ErrorFilters as ErrorFiltersType } from '@/types';
 
 const errorsStore = useErrorsStore();
+const ionRouter = useIonRouter();
 
 const filters = ref<ErrorFiltersType>({
   level: undefined,
@@ -123,5 +131,9 @@ watch(() => props.projectId, (newId) => {
 
 async function loadPage(cursor?: string): Promise<void> {
   await errorsStore.fetchPage(cursor);
+}
+
+function goToIssues(): void {
+  ionRouter.push('/issues');
 }
 </script>

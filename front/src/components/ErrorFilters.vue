@@ -43,6 +43,7 @@
 <script setup lang="ts">
 import { IonCol, IonInput, IonRow, IonSelect, IonSelectOption } from '@ionic/vue';
 import { ref, watch } from 'vue';
+import { debounce } from '@/utils/debounce';
 import type { ErrorFilters } from '@/types';
 
 interface Props {
@@ -69,12 +70,4 @@ function emitFilters(): void {
 watch(() => props.modelValue, (newVal) => {
   localFilters.value = { ...newVal };
 }, { deep: true });
-
-function debounce<T extends (...args: unknown[]) => void>(fn: T, delay: number): T {
-  let timeoutId: ReturnType<typeof setTimeout>;
-  return ((...args: unknown[]) => {
-    clearTimeout(timeoutId);
-    timeoutId = setTimeout(() => fn(...args), delay);
-  }) as T;
-}
 </script>

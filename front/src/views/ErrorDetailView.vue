@@ -36,8 +36,15 @@
             <ion-card-subtitle>{{ detail.type }}</ion-card-subtitle>
             <div class="ion-margin-top">
               <ion-badge :color="levelColor" class="ion-margin-end">{{ detail.level }}</ion-badge>
-              <ion-badge :color="statusColor">{{ detail.status }}</ion-badge>
+              <ion-badge :color="statusColor" class="ion-margin-end">{{ detail.status }}</ion-badge>
+              <ion-badge v-if="detail.issue_status" :color="issueStatusColor">
+                issue: {{ detail.issue_status }}
+              </ion-badge>
             </div>
+            <ion-item v-if="detail.issue_id" button lines="none" @click="goToIssue(detail.issue_id)">
+              <ion-icon slot="start" :icon="bugOutline" />
+              <ion-label>Ver el issue</ion-label>
+            </ion-item>
           </ion-card-header>
           <ion-card-content>
             <p><ion-text color="medium">Primera vez:</ion-text> {{ formatDate(detail.first_seen_at) }}</p>
@@ -177,9 +184,10 @@ import {
   IonText,
   IonTitle,
   IonToolbar,
+  useIonRouter,
 } from '@ionic/vue';
 import { onMounted, watch, ref, computed } from 'vue';
-import { alertCircleOutline, refreshOutline } from 'ionicons/icons';
+import { alertCircleOutline, bugOutline, refreshOutline } from 'ionicons/icons';
 import { useErrorsStore } from '@/stores/errors';
 import ScreenshotViewer from '@/components/ScreenshotViewer.vue';
 
@@ -190,6 +198,7 @@ interface Props {
 
 const props = defineProps<Props>();
 const errorsStore = useErrorsStore();
+const ionRouter = useIonRouter();
 
 const errorId = computed(() => Number(props.id));
 const detail = computed(() => errorsStore.detail);
@@ -212,6 +221,21 @@ const levelColor = computed(() => {
 const statusColor = computed(() => {
   if (!detail.value) return 'medium';
   switch (detail.value.status) {
+    case 'open':
+      return 'danger';
+    case 'in_progress':
+      return 'warning';
+    case 'resolved':
+      return 'success';
+    default:
+      return 'medium';
+  }
+});
+
+/** The status of the issue the event belongs to. */
+const issueStatusColor = computed(() => {
+  if (!detail.value?.issue_status) return 'medium';
+  switch (detail.value.issue_status) {
     case 'open':
       return 'danger';
     case 'in_progress':
@@ -272,5 +296,9 @@ function formatJson(obj: Record<string, unknown>): string {
 
 async function refresh(): Promise<void> {
   await loadDetail();
+}
+
+function goToIssue(issueId: number): void {
+  ionRouter.push(`/issues/${issueId}`);
 }
 </script>
