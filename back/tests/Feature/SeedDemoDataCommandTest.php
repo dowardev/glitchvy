@@ -142,6 +142,54 @@ class SeedDemoDataCommandTest extends TestCase
         $this->assertStringNotContainsString('otra-clave', $output);
     }
 
+    /**
+     * The report never publishes a password.
+     *
+     * The report says who the demo account is and where its password
+     * comes from, but the password itself stays out of the output:
+     * the default one is published in the README and the chosen one
+     * belongs to whoever chose it.
+     */
+    public function test_the_report_never_publishes_a_password(): void
+    {
+        $this->seedDemo(['--password' => 'otra-clave']);
+
+        $output = Artisan::output();
+
+        $this->assertStringNotContainsString('otra-clave', $output);
+        $this->assertStringNotContainsString(DemoIssueDataSeeder::DEFAULT_PASSWORD, $output);
+        $this->assertStringContainsString(DemoIssueDataSeeder::ADMIN_EMAIL, $output);
+    }
+
+    /**
+     * The report of a run without a chosen password does not publish
+     * the default password either.
+     */
+    public function test_the_report_never_publishes_the_default_password(): void
+    {
+        $this->seedDemo();
+
+        $output = Artisan::output();
+
+        $this->assertStringNotContainsString(DemoIssueDataSeeder::DEFAULT_PASSWORD, $output);
+        $this->assertStringContainsString(DemoIssueDataSeeder::ADMIN_EMAIL, $output);
+    }
+
+    /**
+     * The report names where the password of the demo account comes
+     * from, so the reader knows which one to use.
+     */
+    public function test_the_report_names_the_source_of_the_password(): void
+    {
+        $this->seedDemo(['--password' => 'otra-clave']);
+
+        $this->assertStringContainsString('--password', Artisan::output());
+
+        $this->seedDemo();
+
+        $this->assertStringContainsString('back/README.md', Artisan::output());
+    }
+
     public function test_it_refuses_to_take_over_a_project_that_uses_the_demo_slug(): void
     {
         $owner = User::factory()->create();

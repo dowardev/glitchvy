@@ -83,6 +83,17 @@ class DemoIssueDataSeeder extends Seeder
     }
 
     /**
+     * Where the password of the demo admin comes from.
+     *
+     * The report of the command uses it to say where the password of
+     * the demo account is, without publishing the password itself.
+     */
+    public function passwordSource(): string
+    {
+        return $this->passwordSource;
+    }
+
+    /**
      * The password of the demo admin, and where it came from.
      *
      * The environment is read from the real process environment and

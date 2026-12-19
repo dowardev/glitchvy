@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The report of `glitchvy:demo-data` published the default password of the demo admin on every run, so a run with `--password` (or with `GLITCHVY_DEMO_PASSWORD`) reported credentials that could not log in, and it broke the guarantee that the command never prints a password. The report names the account and where its password comes from now, and it publishes the password itself never.
+
 - The unique index of the event id covers the whole table, but the ingest treated every collision as a retry of the same event: an event id already used by another project answered `404` (the row of the other project was not found) instead of a conflict the client can resolve. A collision inside the same project is still answered as a deduplicated retry, and a collision with the event id of another project answers `409` now.
 - The rebuild of the counters of an issue was not a unit of work: it read the aggregates, wrote the absolute counter values and rebuilt the pivot of the affected users in separate statements, with no transaction and no lock on the issue. A failure between them left the counters of the issue and its pivot inconsistent, and a concurrent ingest could see its increment overwritten by the stale snapshot of the rebuild. The rebuild is one transaction now, and the issue row is locked before the aggregates are read.
 - The drift detection compared the counters of an issue with its events only, so a pivot of the affected users with missing rows was invisible: the repair could not detect it and a normal rerun left it broken. The detection compares the affected users with the rows of the pivot now.

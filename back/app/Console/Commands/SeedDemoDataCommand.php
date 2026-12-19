@@ -101,7 +101,7 @@ class SeedDemoDataCommand extends Command
 
         $this->restoreDefaultConnection($original);
 
-        $this->reportHowToRun($connection);
+        $this->reportHowToRun($connection, $seeder->passwordSource());
 
         return self::SUCCESS;
     }
@@ -125,11 +125,26 @@ class SeedDemoDataCommand extends Command
      * The demo is only useful when the application reads from the
      * same database, so the command prints the exact command that
      * makes it so.
+     *
+     * The report names the account of the demo and where its password
+     * comes from, but it never publishes the password itself: the
+     * default one is written in the README and the chosen one belongs
+     * to whoever chose it.
      */
-    private function reportHowToRun(string $connection): void
+    private function reportHowToRun(string $connection, string $passwordSource): void
     {
         $this->newLine();
-        $this->line('Login: '.DemoIssueDataSeeder::ADMIN_EMAIL.' / '.DemoIssueDataSeeder::DEFAULT_PASSWORD);
+        $this->line('Login: '.DemoIssueDataSeeder::ADMIN_EMAIL);
+
+        if ($passwordSource === 'default') {
+            $this->line('The password is the default one published in back/README.md.');
+        } else {
+            $origin = $passwordSource === 'option'
+                ? 'the --password option'
+                : 'the GLITCHVY_DEMO_PASSWORD environment variable';
+
+            $this->line("The password is the one you chose with {$origin}.");
+        }
 
         if ($connection !== 'demo') {
             $this->line("The demo was seeded in the [{$connection}] connection.");

@@ -287,7 +287,8 @@ owns it, so the SPA has something real to show. The login is
 `--password` or with the `GLITCHVY_DEMO_PASSWORD` environment variable, and the
 command says so when the published default is the one in use. The password is
 never printed: it is read from the option, from the environment or from the
-default, in that order.
+default, in that order. The final report names the account and where its
+password comes from, and it publishes the password itself never.
 
 **The demo lives in its own sandbox.** By default the command writes in the
 `demo` connection, a SQLite file of its own (`back/database/demo.sqlite`), and
