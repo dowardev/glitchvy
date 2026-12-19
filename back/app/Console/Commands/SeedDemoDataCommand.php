@@ -7,6 +7,7 @@ namespace App\Console\Commands;
 
 use Database\Seeders\DemoIssueDataSeeder;
 use Illuminate\Console\Command;
+use RuntimeException;
 
 class SeedDemoDataCommand extends Command
 {
@@ -30,17 +31,35 @@ class SeedDemoDataCommand extends Command
      */
     public function handle(): int
     {
-        $seeder = new DemoIssueDataSeeder;
+        if (app()->environment('production')) {
+            $this->error('The demo data is not seeded in production.');
+
+            return self::FAILURE;
+        }
 
         $password = $this->option('password');
 
-        if (is_string($password) && $password !== '') {
+        if ($password !== null && (! is_string($password) || trim($password) === '')) {
+            $this->error('The --password option cannot be empty.');
+
+            return self::FAILURE;
+        }
+
+        $seeder = new DemoIssueDataSeeder;
+
+        if (is_string($password)) {
             $seeder->withPassword($password);
         }
 
         $seeder->setCommand($this);
 
-        $seeder->run();
+        try {
+            $seeder->run();
+        } catch (RuntimeException $exception) {
+            $this->error($exception->getMessage());
+
+            return self::FAILURE;
+        }
 
         return self::SUCCESS;
     }

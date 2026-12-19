@@ -281,11 +281,25 @@ php artisan glitchvy:demo-data --password=mi-clave
 100 events of 7 different failures, grouped into 7 issues, and the admin that
 owns it, so the SPA has something real to show. The login is
 `demo@glitchvy.test` / `demo1234`; the password can be changed with
-`--password` or with the `GLITCHVY_DEMO_PASSWORD` environment variable. The
-command only rewrites the rows of the demo project, so it can be run as many
+`--password` or with the `GLITCHVY_DEMO_PASSWORD` environment variable, and the
+command says so when the published default is the one in use. The password is
+never printed: it is read from the option, from the environment or from the
+default, in that order.
+
+The command only rewrites the rows of the demo project, so it can be run as many
 times as needed without duplicating the data, and it never touches the data of
 another project. It writes to the configured database: run it against a local
 sandbox database, never against production.
+
+The command refuses to run instead of guessing when something is not a sandbox:
+
+- it does nothing in the `production` environment;
+- it does nothing when the `--password` option is empty;
+- it does nothing when the slug `demo-app` belongs to a project of another
+  owner, or when the account `demo@glitchvy.test` exists without owning the
+  demo project, because the rebuild would destroy data that is not the demo one;
+- the wipe and the rebuild happen in one transaction, so a failure leaves the
+  demo project as it was.
 
 The prune command is scheduled daily (`Schedule::command('glitchvy:prune')->daily()`),
 so run `php artisan schedule:work` on the server.

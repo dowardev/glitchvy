@@ -13,6 +13,7 @@ use App\Support\IssueResolver;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use RuntimeException;
 
 /**
  * Seeds a demo project with realistic error data.
@@ -60,9 +61,14 @@ class DemoIssueDataSeeder extends Seeder
      */
     private string $password;
 
+    /**
+     * Where the password came from: option, environment or default.
+     */
+    private string $passwordSource = 'default';
+
     public function __construct()
     {
-        $this->password = (string) env('GLITCHVY_DEMO_PASSWORD', self::DEFAULT_PASSWORD);
+        $this->password = $this->resolvePassword();
     }
 
     /**
@@ -71,8 +77,38 @@ class DemoIssueDataSeeder extends Seeder
     public function withPassword(string $password): self
     {
         $this->password = $password;
+        $this->passwordSource = 'option';
 
         return $this;
+    }
+
+    /**
+     * The password of the demo admin, and where it came from.
+     *
+     * The environment is read from the real process environment and
+     * from the environment file, so the password can be chosen in
+     * either place. The default is the last resort: it is published,
+     * so the command says so when it is the one in use.
+     */
+    private function resolvePassword(): string
+    {
+        $fromProcess = getenv('GLITCHVY_DEMO_PASSWORD');
+
+        if (is_string($fromProcess) && $fromProcess !== '') {
+            $this->passwordSource = 'environment';
+
+            return $fromProcess;
+        }
+
+        $fromEnvironment = env('GLITCHVY_DEMO_PASSWORD');
+
+        if (is_string($fromEnvironment) && $fromEnvironment !== '') {
+            $this->passwordSource = 'environment';
+
+            return $fromEnvironment;
+        }
+
+        return self::DEFAULT_PASSWORD;
     }
 
     /**
@@ -80,11 +116,54 @@ class DemoIssueDataSeeder extends Seeder
      */
     public function run(): void
     {
+        $this->guard();
+
         $admin = $this->admin();
         $project = $this->project($admin);
 
-        $this->wipe($project);
+        // The wipe and the rebuild are one unit of work: a failure in
+        // the middle leaves the demo project as it was.
+        DB::transaction(function () use ($project): void {
+            $this->wipe($project);
 
+            $this->build($project);
+        });
+    }
+
+    /**
+     * Refuse to seed the demo when the demo names belong to somebody
+     * else.
+     *
+     * The demo project and the demo account are recognized by the
+     * owner of the project: when the project belongs to another
+     * account, the demo is not seeded, because the rebuild would
+     * destroy the data of a project that is not the demo one.
+     */
+    private function guard(): void
+    {
+        $user = User::where('email', self::ADMIN_EMAIL)->first();
+        $project = Project::where('slug', self::PROJECT_SLUG)->first();
+
+        if ($project !== null && ($user === null || $project->user_id !== $user->id)) {
+            throw new RuntimeException(sprintf(
+                'A project with the slug "%s" already exists and belongs to another owner. The demo data was not seeded, to avoid destroying its data.',
+                self::PROJECT_SLUG,
+            ));
+        }
+
+        if ($user !== null && $project === null) {
+            throw new RuntimeException(sprintf(
+                'The account "%s" already exists and does not own the demo project. The demo data was not seeded, to avoid overwriting an account that is not the demo one.',
+                self::ADMIN_EMAIL,
+            ));
+        }
+    }
+
+    /**
+     * Build the events and the issues of the demo project.
+     */
+    private function build(Project $project): void
+    {
         $resolver = app(IssueResolver::class);
 
         $events = 0;
@@ -126,10 +205,15 @@ class DemoIssueDataSeeder extends Seeder
             $project->name,
         ));
         $this->command?->info(sprintf(
-            'Login in the SPA with %s / %s',
+            'Login in the SPA with %s.',
             self::ADMIN_EMAIL,
-            $this->password,
         ));
+
+        if ($this->passwordSource === 'default') {
+            $this->command?->warn(
+                'The demo account uses the default password published in back/README.md. Use --password to choose another one.'
+            );
+        }
     }
 
     /**
@@ -157,16 +241,17 @@ class DemoIssueDataSeeder extends Seeder
      */
     private function project(User $admin): Project
     {
-        $project = Project::firstOrCreate(
-            ['slug' => self::PROJECT_SLUG],
-            ['name' => self::PROJECT_NAME, 'user_id' => $admin->id],
-        );
+        $project = Project::where('slug', self::PROJECT_SLUG)->first();
 
-        if ($project->user_id !== $admin->id) {
-            $project->forceFill(['user_id' => $admin->id])->save();
+        if ($project !== null) {
+            return $project;
         }
 
-        return $project;
+        return Project::create([
+            'name' => self::PROJECT_NAME,
+            'slug' => self::PROJECT_SLUG,
+            'user_id' => $admin->id,
+        ]);
     }
 
     /**
