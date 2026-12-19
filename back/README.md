@@ -298,8 +298,9 @@ The command refuses to run instead of guessing when something is not a sandbox:
 - it does nothing when the slug `demo-app` belongs to a project of another
   owner, or when the account `demo@glitchvy.test` exists without owning the
   demo project, because the rebuild would destroy data that is not the demo one;
-- the wipe and the rebuild happen in one transaction, so a failure leaves the
-  demo project as it was.
+- the account, the project, the wipe and the rebuild happen in one
+  transaction, so a failure leaves the database as it was: no half built demo
+  project, no demo account and no changed password.
 
 The prune command is scheduled daily (`Schedule::command('glitchvy:prune')->daily()`),
 so run `php artisan schedule:work` on the server.

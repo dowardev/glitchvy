@@ -118,16 +118,48 @@ class DemoIssueDataSeeder extends Seeder
     {
         $this->guard();
 
-        $admin = $this->admin();
-        $project = $this->project($admin);
+        // The whole command is one unit of work: the account, the
+        // project, the wipe and the rebuild happen inside one
+        // transaction, so a failure in the middle of the build
+        // leaves the database exactly as it was.
+        $summary = DB::transaction(function (): array {
+            $admin = $this->admin();
 
-        // The wipe and the rebuild are one unit of work: a failure in
-        // the middle leaves the demo project as it was.
-        DB::transaction(function () use ($project): void {
+            $project = $this->project($admin);
+
             $this->wipe($project);
 
-            $this->build($project);
+            return $this->build($project);
         });
+
+        // The summary is printed after the transaction, so the demo
+        // never announces data that was rolled back.
+        $this->report($summary);
+    }
+
+    /**
+     * Tell what the demo did.
+     *
+     * @param  array{issues: int, events: int, project: string}  $summary
+     */
+    private function report(array $summary): void
+    {
+        $this->command?->info(sprintf(
+            'Demo data ready: %d issues and %d events in the project "%s".',
+            $summary['issues'],
+            $summary['events'],
+            $summary['project'],
+        ));
+        $this->command?->info(sprintf(
+            'Login in the SPA with %s.',
+            self::ADMIN_EMAIL,
+        ));
+
+        if ($this->passwordSource === 'default') {
+            $this->command?->warn(
+                'The demo account uses the default password published in back/README.md. Use --password to choose another one.'
+            );
+        }
     }
 
     /**
@@ -161,8 +193,10 @@ class DemoIssueDataSeeder extends Seeder
 
     /**
      * Build the events and the issues of the demo project.
+     *
+     * @return array{issues: int, events: int, project: string}
      */
-    private function build(Project $project): void
+    private function build(Project $project): array
     {
         $resolver = app(IssueResolver::class);
 
@@ -198,22 +232,11 @@ class DemoIssueDataSeeder extends Seeder
             $issues[] = $issue->fresh();
         }
 
-        $this->command?->info(sprintf(
-            'Demo data ready: %d issues and %d events in the project "%s".',
-            count($issues),
-            $events,
-            $project->name,
-        ));
-        $this->command?->info(sprintf(
-            'Login in the SPA with %s.',
-            self::ADMIN_EMAIL,
-        ));
-
-        if ($this->passwordSource === 'default') {
-            $this->command?->warn(
-                'The demo account uses the default password published in back/README.md. Use --password to choose another one.'
-            );
-        }
+        return [
+            'issues' => count($issues),
+            'events' => $events,
+            'project' => $project->name,
+        ];
     }
 
     /**

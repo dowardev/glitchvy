@@ -16,6 +16,15 @@ use Tests\TestCase;
 
 class SeedDemoDataCommandTest extends TestCase
 {
+    /**
+     * The event id of the first event of the demo.
+     *
+     * The demo derives its event ids from the name of its shape and
+     * its index, so the id of the first event of the first shape is
+     * the same on every run.
+     */
+    private const FIRST_DEMO_EVENT_ID = '59586724-cef4-4776-8abe-3072817482dd';
+
     public function test_it_seeds_the_demo_admin_and_project(): void
     {
         $exitCode = Artisan::call('glitchvy:demo-data');
@@ -69,6 +78,10 @@ class SeedDemoDataCommandTest extends TestCase
         Artisan::call('glitchvy:demo-data');
 
         $project = Project::where('slug', DemoIssueDataSeeder::PROJECT_SLUG)->first();
+
+        // The project is asserted before it is used, so a regression
+        // in the creation of the project fails with a clear message.
+        $this->assertNotNull($project);
 
         // The statuses are the ones of the demo project, not the ones
         // of the whole database.
@@ -167,6 +180,67 @@ class SeedDemoDataCommandTest extends TestCase
         $this->assertSame(1, $exitCode);
         $this->assertNull(User::where('email', DemoIssueDataSeeder::ADMIN_EMAIL)->first());
         $this->assertNull(Project::where('slug', DemoIssueDataSeeder::PROJECT_SLUG)->first());
+    }
+
+    public function test_a_failure_during_the_build_leaves_no_demo_project_and_no_demo_account(): void
+    {
+        $this->breakTheBuild();
+
+        $this->runDemoDataAndExpectAFailure();
+
+        // The transaction of the demo covers the whole command: a
+        // failure in the middle leaves the database as it was, so
+        // there is no half built demo project and no demo account.
+        $this->assertNull(Project::where('slug', DemoIssueDataSeeder::PROJECT_SLUG)->first());
+        $this->assertNull(User::where('email', DemoIssueDataSeeder::ADMIN_EMAIL)->first());
+    }
+
+    public function test_a_failure_during_the_build_leaves_the_account_password_unchanged(): void
+    {
+        $admin = User::factory()->create([
+            'email' => DemoIssueDataSeeder::ADMIN_EMAIL,
+            'password' => Hash::make('la-clave-original'),
+        ]);
+        Project::factory()->create([
+            'slug' => DemoIssueDataSeeder::PROJECT_SLUG,
+            'user_id' => $admin->id,
+        ]);
+
+        $this->breakTheBuild();
+
+        $this->runDemoDataAndExpectAFailure();
+
+        // The password of the account is part of the same unit of
+        // work: a failed rebuild does not change it.
+        $this->assertTrue(Hash::check('la-clave-original', $admin->fresh()->password));
+        $this->assertFalse(Hash::check(DemoIssueDataSeeder::DEFAULT_PASSWORD, $admin->fresh()->password));
+    }
+
+    /**
+     * Make the build of the demo fail with a duplicate event id.
+     *
+     * The event id of the demo is deterministic, so the row of
+     * another project that already owns it is enough to break the
+     * build in the middle of the transaction.
+     */
+    private function breakTheBuild(): void
+    {
+        ErrorReport::factory()->create([
+            'event_id' => self::FIRST_DEMO_EVENT_ID,
+        ]);
+    }
+
+    /**
+     * Run the demo and expect it to fail.
+     *
+     * The command reports the failure of the build and returns the
+     * failure exit code, so the demo leaves nothing behind.
+     */
+    private function runDemoDataAndExpectAFailure(): void
+    {
+        $exitCode = Artisan::call('glitchvy:demo-data');
+
+        $this->assertSame(1, $exitCode);
     }
 
     public function test_it_refuses_to_run_in_production(): void
