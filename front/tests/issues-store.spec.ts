@@ -326,6 +326,45 @@ describe('issues store', () => {
     expect(issuesStore.error).toBe('Error al actualizar el estado')
   })
 
+  it('a confirmed change survives the failure of a newer change that was still pending', async () => {
+    const issue = makeIssue({ id: 1 })
+    issuesStore.list = [issue]
+    issuesStore.detail = { ...issue, events: [], events_truncated: false }
+
+    let resolveOlder!: (updated: IssueSummary) => void
+    let rejectNewer!: (err: Error) => void
+    vi.mocked(api.updateIssueStatus).mockImplementationOnce(
+      () => new Promise<IssueSummary>(resolve => { resolveOlder = resolve }),
+    )
+    vi.mocked(api.updateIssueStatus).mockImplementationOnce(
+      () => new Promise<IssueSummary>((_resolve, reject) => { rejectNewer = reject }),
+    )
+
+    const older = issuesStore.setStatus(1, 'resolved')
+    const newer = issuesStore.setStatus(1, 'ignored')
+
+    // The server confirms the first change while the second one is still
+    // pending: the confirmation is not thrown away.
+    resolveOlder({ ...issue, status: 'resolved' as const })
+    await older
+
+    // The newer change fails afterwards.
+    rejectNewer(new Error('boom'))
+    await expect(newer).rejects.toThrow()
+
+    // The state the server confirmed is the one that is shown.
+    expect(issuesStore.list[0].status).toBe('resolved')
+    expect(issuesStore.error).toBe('Error al actualizar el estado')
+  })
+
+  it('the failed page keeps its cursor for the retry', async () => {
+    vi.mocked(api.listIssues).mockRejectedValue(new Error('boom'))
+
+    await expect(issuesStore.fetchPage('cursor-2')).rejects.toThrow()
+
+    expect(issuesStore.failedListCursor).toBe('cursor-2')
+  })
+
   it('setFilters merges partial filters', () => {
     issuesStore.setFilters({ level: 'error' })
     issuesStore.setFilters({ status: 'open' })

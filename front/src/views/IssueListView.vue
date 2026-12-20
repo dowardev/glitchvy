@@ -31,7 +31,7 @@
         <div v-if="issuesStore.error" class="ion-text-center ion-padding">
           <ion-icon :icon="alertCircleOutline" size="large" color="danger" />
           <p>{{ issuesStore.error }}</p>
-          <ion-button fill="outline" @click="loadPage()">
+          <ion-button fill="outline" @click="loadPage(issuesStore.failedListCursor)">
             Reintentar
           </ion-button>
         </div>

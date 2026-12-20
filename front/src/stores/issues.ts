@@ -16,6 +16,10 @@ export const useIssuesStore = defineStore('issues', () => {
   const detailLoading = ref(false)
   const error = ref<string | null>(null)
 
+  // The cursor of the page that failed: the retry asks for the same
+  // page, so the admin does not lose the position of the list.
+  const failedListCursor = ref<string | undefined>(undefined)
+
   // The request that owns the list and the one that owns the detail are
   // the last ones started: an older response must not publish over a
   // newer one, or the view shows results and cursors of another query.
@@ -27,9 +31,10 @@ export const useIssuesStore = defineStore('issues', () => {
    * The status change of an issue owns the state of that issue.
    *
    * The last change the admin asked for is the one that is published,
-   * and a change of another issue does not cancel it. When the newest
-   * change of an issue fails, the answer of an older one still
-   * publishes: it is the state the server confirmed after the failure.
+   * and a change of another issue does not cancel it. A confirmed
+   * answer is never thrown away because a newer change is pending or
+   * fails: it is the state the server confirmed, and only a newer
+   * confirmed answer replaces it.
    */
   const statusRequests = new Map<number, { id: number; failed: boolean; published: number }>()
 
@@ -47,9 +52,11 @@ export const useIssuesStore = defineStore('issues', () => {
       list.value = response.data
       nextCursor.value = response.next_cursor
       prevCursor.value = response.prev_cursor
+      failedListCursor.value = undefined
     } catch (err) {
       if (requestId === listRequestId) {
         error.value = isGlitchvyApiError(err) ? err.message : 'Error de conexión'
+        failedListCursor.value = cursor
       }
       throw err
     } finally {
@@ -91,15 +98,14 @@ export const useIssuesStore = defineStore('issues', () => {
     try {
       const updated = await api.updateIssueStatus(id, status)
       const request = statusRequests.get(id)
-      if (request && request.id !== requestId) {
-        // A newer change of this issue exists: it owns the state, unless
-        // it failed, in which case this answer is the last state the
-        // server confirmed.
-        if (!request.failed || request.published >= requestId) return
-      }
-      if (request) {
-        request.published = requestId
-      }
+      if (!request) return
+      // A newer answer that was already published owns the state: an
+      // older answer that arrives late does not publish over it. Any
+      // other confirmed answer publishes: the newest change of the issue
+      // can fail, and that failure does not discard the state the
+      // server confirmed.
+      if (request.published >= requestId) return
+      request.published = requestId
       const index = list.value.findIndex(i => i.id === id)
       if (index !== -1) {
         list.value[index] = updated
@@ -149,6 +155,7 @@ export const useIssuesStore = defineStore('issues', () => {
     loading,
     detailLoading,
     error,
+    failedListCursor,
     fetchPage,
     loadDetail,
     setStatus,

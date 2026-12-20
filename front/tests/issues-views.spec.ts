@@ -182,6 +182,32 @@ describe('issue views', () => {
     )
   })
 
+  it('the retry of a failed page asks for the page that failed', async () => {
+    vi.mocked(api.listProjects).mockResolvedValue([])
+    vi.mocked(api.listIssues).mockResolvedValueOnce({
+      data: [makeIssue()],
+      next_cursor: 'cursor-2',
+      prev_cursor: null,
+    })
+    vi.mocked(api.listIssues).mockRejectedValueOnce(new Error('boom'))
+
+    const wrapper = mount(IssueListView, { global: globalMount })
+    await flushPromises()
+
+    // The admin asks for the next page and it fails.
+    const nextButton = wrapper.findAll('ion-button').find(b => b.text().includes('Siguiente'))
+    await nextButton!.trigger('click')
+    await flushPromises()
+
+    await wrapper.find('ion-button[fill="outline"]').trigger('click')
+    await flushPromises()
+
+    // The retry asks for the page that failed, not for the first one.
+    expect(api.listIssues).toHaveBeenLastCalledWith(
+      expect.objectContaining({ cursor: 'cursor-2' }),
+    )
+  })
+
   it('the list does not keep the filters of a previous visit', async () => {
     vi.mocked(api.listProjects).mockResolvedValue([])
     vi.mocked(api.listIssues).mockResolvedValue({
