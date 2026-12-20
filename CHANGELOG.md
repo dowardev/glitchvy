@@ -41,7 +41,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 **`dowardev/glitchvy-server`** (Laravel)
 
-- The sandbox of the demo data accepted an in-memory SQLite database, which belongs to the process that writes in it: the command seeded it and announced a demo that was ready, while the application, running in another process, read an empty database. The command refuses an in-memory sandbox now.
+- The sandbox of the demo data accepted an in-memory SQLite database, which belongs to the process that writes in it: the command seeded it and announced a demo that was ready, while the application, running in another process, read an empty database. The command refuses a sandbox of the `demo` connection that is not a file now, and the refusal says which connection, which setting and which file to use.
 - The tests of the demo data depended on the environment of the machine that ran them: with `GLITCHVY_DEMO_PASSWORD` defined, the assertions about the default password of the demo admin failed. The tests take the environment out of the way and put it back now, so they say the same thing in every environment.
 
 **`@dowardev/glitchvy`** (SDK)

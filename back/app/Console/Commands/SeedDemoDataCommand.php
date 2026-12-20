@@ -68,12 +68,18 @@ class SeedDemoDataCommand extends Command
         // An in-memory database belongs to the process that writes in
         // it, so the application, which runs in another process, would
         // read an empty database while the command announces a seeded
-        // demo. The sandbox has to be a file.
+        // demo. The sandbox has to be a file. An empty SQLite path is
+        // not a file either: PDO opens a temporary database that
+        // belongs to the same process.
+        $driver = config("database.connections.{$connection}.driver");
         $database = config("database.connections.{$connection}.database");
-        $inMemory = is_string($database) && str_contains($database, ':memory:');
+        $processLocal = is_string($database) && (
+            str_contains($database, ':memory:')
+            || ($driver === 'sqlite' && trim($database) === '')
+        );
 
-        if ($inMemory && $connection === 'demo') {
-            $this->error("The sandbox database [{$database}] belongs to a single process, so the application would read an empty database. Use a file instead.");
+        if ($processLocal && $connection === 'demo') {
+            $this->error("The sandbox of the [{$connection}] connection is [{$database}], and a database that belongs to a single process is invisible to the application. Use a file instead: set the [database] setting of the [{$connection}] connection to a file, or point the GLITCHVY_DEMO_DATABASE environment variable to one (the default sandbox is ".database_path('demo.sqlite').').');
 
             return self::FAILURE;
         }
@@ -163,9 +169,15 @@ class SeedDemoDataCommand extends Command
         if ($connection !== 'demo') {
             $this->line("The demo was seeded in the [{$connection}] connection.");
 
+            $driver = config("database.connections.{$connection}.driver");
             $database = config("database.connections.{$connection}.database");
 
-            if (is_string($database) && str_contains($database, ':memory:')) {
+            $processLocal = is_string($database) && (
+                str_contains($database, ':memory:')
+                || ($driver === 'sqlite' && trim($database) === '')
+            );
+
+            if ($processLocal) {
                 $this->line('That database belongs to a single process, so the application only sees the demo when it reads from the same process.');
             }
 

@@ -260,11 +260,58 @@ class SeedDemoDataCommandTest extends TestCase
     }
 
     /**
+     * A sandbox without a file is refused too.
+     *
+     * An empty SQLite path is not a file either: PDO opens a temporary
+     * database that belongs to the process that writes in it, so the
+     * application would read an empty database.
+     */
+    public function test_it_refuses_a_sandbox_without_a_file(): void
+    {
+        $this->app['config']->set('database.connections.demo.database', '');
+
+        $exitCode = Artisan::call('glitchvy:demo-data');
+
+        // The output of the command is read once: it is drained by
+        // the first read.
+        $output = Artisan::output();
+
+        $this->assertSame(1, $exitCode);
+        $this->assertStringContainsString('file', $output);
+    }
+
+    /**
+     * The refusal says what to change.
+     *
+     * An operator that hits the refusal has to be able to fix it
+     * without looking the sandbox up somewhere else, so the message
+     * names the connection, the setting and the file to use.
+     */
+    public function test_the_refusal_names_the_connection_and_the_sandbox_file(): void
+    {
+        $this->app['config']->set('database.connections.demo.database', ':memory:');
+
+        $exitCode = Artisan::call('glitchvy:demo-data');
+
+        // The output of the command is read once: it is drained by
+        // the first read.
+        $output = Artisan::output();
+
+        $this->assertSame(1, $exitCode);
+        $this->assertStringContainsString('demo', $output);
+        $this->assertStringContainsString('GLITCHVY_DEMO_DATABASE', $output);
+        $this->assertStringContainsString('demo.sqlite', $output);
+    }
+
+    /**
      * The default connection of the application goes back to the one
      * it had when the demo fails.
      *
      * The demo writes in the connection that it names, so a failure
      * has to leave the application reading from where it was reading.
+     * The default before the run has to be a different connection than
+     * the seeded one, otherwise a restored default and a leaked default
+     * look the same.
      */
     public function test_it_gives_the_default_connection_back_after_a_failure(): void
     {
@@ -272,14 +319,15 @@ class SeedDemoDataCommandTest extends TestCase
         // connection moves, so it lands in the database of the suite.
         $this->breakTheBuild();
 
-        $this->app['config']->set('database.default', 'demo');
+        $this->app['config']->set('database.default', 'mysql');
+        DB::setDefaultConnection('mysql');
 
         try {
             $exitCode = $this->seedDemo();
 
             $this->assertSame(1, $exitCode);
-            $this->assertSame('demo', $this->app['config']->get('database.default'));
-            $this->assertSame('demo', DB::getDefaultConnection());
+            $this->assertSame('mysql', $this->app['config']->get('database.default'));
+            $this->assertSame('mysql', DB::getDefaultConnection());
         } finally {
             $this->app['config']->set('database.default', 'sqlite');
             DB::setDefaultConnection('sqlite');
