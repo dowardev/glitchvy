@@ -294,9 +294,12 @@ The sandbox has to be a file: an in-memory database belongs to the process
 that writes in it, so the application, which runs in another process, would
 read an empty database. The command refuses a sandbox of the `demo` connection
 that is not a file instead of announcing a demo that nobody can see, and the
-message says which connection, which setting and which file to use. Another
-connection seeded on purpose with `--database=<connection>` keeps working; if
-its database belongs to a single process, the command warns about it.
+message says which connection, which setting and which file to use. A
+connection whose SQLite path is empty is refused the same way, whichever
+connection it is, because an empty path is not a file either and the driver
+cannot open it. Another connection seeded on purpose with
+`--database=<connection>` keeps working; if its database belongs to a single
+process, the command warns about it.
 
 **The demo lives in its own sandbox.** By default the command writes in the
 `demo` connection, a SQLite file of its own (`back/database/demo.sqlite`), and

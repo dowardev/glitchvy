@@ -69,16 +69,21 @@ class SeedDemoDataCommand extends Command
         // it, so the application, which runs in another process, would
         // read an empty database while the command announces a seeded
         // demo. The sandbox has to be a file. An empty SQLite path is
-        // not a file either: PDO opens a temporary database that
-        // belongs to the same process.
+        // not a file either: it cannot be opened at all, so the demo
+        // would fail with the error of the driver instead of saying
+        // what to change.
         $driver = config("database.connections.{$connection}.driver");
         $database = config("database.connections.{$connection}.database");
-        $processLocal = is_string($database) && (
-            str_contains($database, ':memory:')
-            || ($driver === 'sqlite' && trim($database) === '')
-        );
+        $inMemory = is_string($database) && str_contains($database, ':memory:');
+        $withoutFile = $driver === 'sqlite' && is_string($database) && trim($database) === '';
 
-        if ($processLocal && $connection === 'demo') {
+        if ($withoutFile) {
+            $this->error("The database of the [{$connection}] connection is not a file: the [database] setting is empty, so the demo cannot be written in it. Use a file instead: set the [database] setting of the [{$connection}] connection to a file, or point the GLITCHVY_DEMO_DATABASE environment variable to one (the default sandbox is ".database_path('demo.sqlite').').');
+
+            return self::FAILURE;
+        }
+
+        if ($inMemory && $connection === 'demo') {
             $this->error("The sandbox of the [{$connection}] connection is [{$database}], and a database that belongs to a single process is invisible to the application. Use a file instead: set the [database] setting of the [{$connection}] connection to a file, or point the GLITCHVY_DEMO_DATABASE environment variable to one (the default sandbox is ".database_path('demo.sqlite').').');
 
             return self::FAILURE;
@@ -169,15 +174,12 @@ class SeedDemoDataCommand extends Command
         if ($connection !== 'demo') {
             $this->line("The demo was seeded in the [{$connection}] connection.");
 
-            $driver = config("database.connections.{$connection}.driver");
             $database = config("database.connections.{$connection}.database");
 
-            $processLocal = is_string($database) && (
-                str_contains($database, ':memory:')
-                || ($driver === 'sqlite' && trim($database) === '')
-            );
-
-            if ($processLocal) {
+            // Only an in-memory database reaches the report: a
+            // connection without a file is refused before the demo is
+            // written, so there is no other case to warn about.
+            if (is_string($database) && str_contains($database, ':memory:')) {
                 $this->line('That database belongs to a single process, so the application only sees the demo when it reads from the same process.');
             }
 

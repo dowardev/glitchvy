@@ -281,6 +281,55 @@ class SeedDemoDataCommandTest extends TestCase
     }
 
     /**
+     * A connection without a file is refused too.
+     *
+     * An empty SQLite path cannot be opened, so the demo would fail
+     * with the error of the driver instead of saying what to change.
+     * The refusal names the connection, the setting and the file to
+     * use.
+     */
+    public function test_it_refuses_a_connection_without_a_file(): void
+    {
+        $this->app['config']->set('database.connections.demo_alternative', [
+            'driver' => 'sqlite',
+            'database' => '',
+            'prefix' => '',
+        ]);
+
+        $exitCode = Artisan::call('glitchvy:demo-data', ['--database' => 'demo_alternative']);
+
+        // The output of the command is read once: it is drained by
+        // the first read.
+        $output = Artisan::output();
+
+        $this->assertSame(1, $exitCode);
+        $this->assertStringContainsString('demo_alternative', $output);
+        $this->assertStringContainsString('GLITCHVY_DEMO_DATABASE', $output);
+        $this->assertStringContainsString('demo.sqlite', $output);
+    }
+
+    /**
+     * A connection that belongs to a single process is warned about.
+     *
+     * An in-memory database of a connection that the operator chose
+     * on purpose is seeded, but the application only sees the demo
+     * when it reads from the same process, so the report has to say
+     * it.
+     */
+    public function test_it_warns_when_the_seeded_database_belongs_to_a_single_process(): void
+    {
+        // The connection of the suite is an in-memory database.
+        $exitCode = Artisan::call('glitchvy:demo-data', ['--database' => 'sqlite']);
+
+        // The output of the command is read once: it is drained by
+        // the first read.
+        $output = Artisan::output();
+
+        $this->assertSame(0, $exitCode);
+        $this->assertStringContainsString('belongs to a single process', $output);
+    }
+
+    /**
      * The refusal says what to change.
      *
      * An operator that hits the refusal has to be able to fix it
