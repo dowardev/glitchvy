@@ -54,6 +54,15 @@ export const useIssuesStore = defineStore('issues', () => {
   const statusQueues = new Map<number, Promise<void>>()
 
   /**
+   * The number of status changes the store is holding.
+   *
+   * The queue of an issue is released as soon as its change settles,
+   * so the store does not keep the chain of every issue the admin ever
+   * touched for the whole life of the session.
+   */
+  const queuedStatusChanges = ref(0)
+
+  /**
    * The status change of an issue owns the state of that issue.
    *
    * The last change the admin asked for is the one that is published,
@@ -148,7 +157,18 @@ export const useIssuesStore = defineStore('issues', () => {
       () => changeStatus(id, status, requestId),
       () => changeStatus(id, status, requestId),
     )
-    statusQueues.set(id, change.catch(() => undefined))
+    const queued = change.catch(() => undefined)
+    statusQueues.set(id, queued)
+    queuedStatusChanges.value = statusQueues.size
+    // The entry of the issue is released when this change settles, but
+    // only when it is still the one that is stored: a successor that was
+    // queued in the meantime owns the entry now.
+    queued.then(() => {
+      if (statusQueues.get(id) === queued) {
+        statusQueues.delete(id)
+        queuedStatusChanges.value = statusQueues.size
+      }
+    })
     return change
   }
 
@@ -223,6 +243,7 @@ export const useIssuesStore = defineStore('issues', () => {
     detailLoading,
     error,
     failedListCursor,
+    queuedStatusChanges,
     fetchPage,
     loadDetail,
     setStatus,
