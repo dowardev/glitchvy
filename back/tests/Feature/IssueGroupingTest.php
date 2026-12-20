@@ -437,6 +437,35 @@ class IssueGroupingTest extends \Tests\TestCase
         $this->assertSame(2, $issue->event_count);
     }
 
+    public function test_a_late_arriving_older_event_does_not_overwrite_the_metadata_of_the_issue(): void
+    {
+        $project = Project::factory()->create();
+
+        $older = ErrorReport::factory()->create([
+            'project_id' => $project->id,
+            'error_name' => 'TypeError',
+            'error_message' => 'the message of the older event',
+            'error_stack' => self::STACK,
+        ]);
+
+        $newer = ErrorReport::factory()->create([
+            'project_id' => $project->id,
+            'error_name' => 'TypeError',
+            'error_message' => 'the message of the newer event',
+            'error_stack' => self::STACK,
+        ]);
+
+        $resolver = new IssueResolver();
+
+        $resolver->resolve($project, $newer);
+        $resolver->resolve($project, $older);
+
+        $issue = Issue::firstOrFail();
+
+        $this->assertSame($newer->id, $issue->last_error_report_id);
+        $this->assertSame('the message of the newer event', $issue->error_message);
+    }
+
     public function test_the_rebuild_recomputes_the_level_of_the_issue_from_its_events(): void
     {
         $project = Project::factory()->create();

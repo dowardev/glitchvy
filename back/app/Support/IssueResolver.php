@@ -362,6 +362,15 @@ final class IssueResolver
      * fingerprint. The unique constraint survives the soft delete, so
      * the upsert would write into the deleted row and the events would
      * be counted into a group that no admin can see.
+     *
+     * The upsert only writes the columns that do not describe the
+     * latest event. The metadata of the latest event (the title, the
+     * name and the message of the error) has a single writer:
+     * {@see refreshLatestEvent()}, which only writes it when the event
+     * is newer than the one the issue points at. Writing it here too
+     * would let an event that arrives late overwrite the metadata of
+     * the newest event, while the issue still points at the newest
+     * one.
      */
     private function issueFor(Project $project, ErrorReport $report): ?Issue
     {
@@ -395,7 +404,7 @@ final class IssueResolver
                 'updated_at' => now(),
             ]],
             ['project_id', 'fingerprint'],
-            ['title', 'error_name', 'error_message', 'updated_at'],
+            ['updated_at'],
         );
 
         return Issue::where('project_id', $project->id)
