@@ -16,7 +16,14 @@ export const useIssuesStore = defineStore('issues', () => {
   const detailLoading = ref(false)
   const error = ref<string | null>(null)
 
+  // The request that owns the list and the one that owns the detail are
+  // the last ones started: an older response must not publish over a
+  // newer one, or the view shows results and cursors of another query.
+  let listRequestId = 0
+  let detailRequestId = 0
+
   async function fetchPage(cursor?: string): Promise<void> {
+    const requestId = ++listRequestId
     loading.value = true
     error.value = null
     try {
@@ -25,35 +32,39 @@ export const useIssuesStore = defineStore('issues', () => {
         requestFilters.cursor = cursor
       }
       const response: CursorPage<IssueSummary> = await api.listIssues(requestFilters)
+      if (requestId !== listRequestId) return
       list.value = response.data
       nextCursor.value = response.next_cursor
       prevCursor.value = response.prev_cursor
     } catch (err) {
-      if (isGlitchvyApiError(err)) {
-        error.value = err.message
-      } else {
-        error.value = 'Error de conexión'
+      if (requestId === listRequestId) {
+        error.value = isGlitchvyApiError(err) ? err.message : 'Error de conexión'
       }
       throw err
     } finally {
-      loading.value = false
+      if (requestId === listRequestId) {
+        loading.value = false
+      }
     }
   }
 
   async function loadDetail(id: number): Promise<void> {
+    const requestId = ++detailRequestId
     detailLoading.value = true
     error.value = null
     try {
-      detail.value = await api.getIssue(id)
+      const loaded: IssueDetail = await api.getIssue(id)
+      if (requestId !== detailRequestId) return
+      detail.value = loaded
     } catch (err) {
-      if (isGlitchvyApiError(err)) {
-        error.value = err.message
-      } else {
-        error.value = 'Error al cargar el detalle'
+      if (requestId === detailRequestId) {
+        error.value = isGlitchvyApiError(err) ? err.message : 'Error al cargar el detalle'
       }
       throw err
     } finally {
-      detailLoading.value = false
+      if (requestId === detailRequestId) {
+        detailLoading.value = false
+      }
     }
   }
 
@@ -82,6 +93,17 @@ export const useIssuesStore = defineStore('issues', () => {
     filters.value = { ...filters.value, ...partial }
   }
 
+  /**
+   * Replaces the filters of the store instead of merging them.
+   *
+   * The store outlives the view, so a filter of a previous visit would
+   * survive the mount and the request would send a filter that the
+   * controls of the view no longer show.
+   */
+  function replaceFilters(next: IssueFilters): void {
+    filters.value = { ...next }
+  }
+
   function clearDetail(): void {
     detail.value = null
   }
@@ -103,6 +125,7 @@ export const useIssuesStore = defineStore('issues', () => {
     loadDetail,
     setStatus,
     setFilters,
+    replaceFilters,
     clearDetail,
     clearError,
   }

@@ -30,6 +30,11 @@
       </div>
 
       <template v-else-if="detail">
+        <div v-if="issuesStore.error" class="ion-text-center ion-padding">
+          <ion-icon :icon="alertCircleOutline" size="large" color="danger" />
+          <p>{{ issuesStore.error }}</p>
+        </div>
+
         <ion-card>
           <ion-card-header>
             <ion-card-title>{{ detail.title }}</ion-card-title>
@@ -53,6 +58,7 @@
             <ion-list inset class="ion-margin-top">
               <ion-item>
                 <ion-select
+                  :key="statusAttempt"
                   label="Estado"
                   label-placement="stacked"
                   :value="detail.status"
@@ -167,7 +173,7 @@ import {
   IonToolbar,
   useIonRouter,
 } from '@ionic/vue';
-import { onMounted, watch, computed } from 'vue';
+import { onMounted, watch, computed, ref } from 'vue';
 import { alertCircleOutline, openOutline, refreshOutline } from 'ionicons/icons';
 import { useIssuesStore } from '@/stores/issues';
 import type { IssueStatus } from '@/types';
@@ -182,6 +188,15 @@ const issuesStore = useIssuesStore();
 const ionRouter = useIonRouter();
 
 const issueId = computed(() => Number(props.id));
+
+/**
+ * The number of the attempts to change the status.
+ *
+ * A rejected change leaves the select in the status the admin chose,
+ * and the detail in the status of the issue. The select is recreated
+ * so it goes back to the real status.
+ */
+const statusAttempt = ref(0);
 
 /**
  * The detail of the issue of the route, and nothing else.
@@ -255,7 +270,10 @@ async function handleStatusChange(event: CustomEvent): Promise<void> {
     try {
       await issuesStore.setStatus(detail.value.id, newStatus);
     } catch {
-      loadDetail();
+      // The message of the failure stays in the store: the view shows
+      // it. The detail is not reloaded, because the reload would erase
+      // the message the admin has to read.
+      statusAttempt.value += 1;
     }
   }
 }

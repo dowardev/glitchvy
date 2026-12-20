@@ -25,7 +25,7 @@ vi.mock('@/stores/auth', () => ({
 
 import { api } from '@/api/client'
 import { useIssuesStore } from '@/stores/issues'
-import type { IssueSummary } from '@/types'
+import type { CursorPage, IssueDetail, IssueSummary } from '@/types'
 
 function makeIssue(overrides: Partial<IssueSummary> = {}): IssueSummary {
   return {
@@ -201,11 +201,53 @@ describe('issues store', () => {
     expect(issuesStore.error).toBe('Error al actualizar el estado')
   })
 
+  it('an older list response does not publish over a newer one', async () => {
+    const older = makeIssue({ id: 1 })
+    const newer = makeIssue({ id: 2, title: 'Newer issue' })
+    let resolveOlder!: (page: CursorPage<IssueSummary>) => void
+    vi.mocked(api.listIssues).mockImplementationOnce(
+      () => new Promise<CursorPage<IssueSummary>>(resolve => { resolveOlder = resolve }),
+    )
+    vi.mocked(api.listIssues).mockResolvedValueOnce({ data: [newer], next_cursor: 'new', prev_cursor: null })
+
+    const first = issuesStore.fetchPage()
+    await issuesStore.fetchPage()
+    resolveOlder({ data: [older], next_cursor: 'old', prev_cursor: null })
+    await first
+
+    expect(issuesStore.list).toEqual([newer])
+    expect(issuesStore.nextCursor).toBe('new')
+  })
+
+  it('an older detail response does not publish over a newer issue', async () => {
+    const older = { ...makeIssue({ id: 1 }), events: [], events_truncated: false }
+    const newer = { ...makeIssue({ id: 2 }), events: [], events_truncated: false }
+    let resolveOlder!: (detail: IssueDetail) => void
+    vi.mocked(api.getIssue).mockImplementationOnce(
+      () => new Promise<IssueDetail>(resolve => { resolveOlder = resolve }),
+    )
+    vi.mocked(api.getIssue).mockResolvedValueOnce(newer)
+
+    const first = issuesStore.loadDetail(1)
+    await issuesStore.loadDetail(2)
+    resolveOlder(older)
+    await first
+
+    expect(issuesStore.detail?.id).toBe(2)
+  })
+
   it('setFilters merges partial filters', () => {
     issuesStore.setFilters({ level: 'error' })
     issuesStore.setFilters({ status: 'open' })
 
     expect(issuesStore.filters).toEqual({ level: 'error', status: 'open' })
+  })
+
+  it('replaceFilters drops the filters of a previous visit', () => {
+    issuesStore.setFilters({ level: 'error', search: 'old' })
+    issuesStore.replaceFilters({ sort: 'count' })
+
+    expect(issuesStore.filters).toEqual({ sort: 'count' })
   })
 
   it('clearDetail resets detail', () => {

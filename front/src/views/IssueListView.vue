@@ -25,7 +25,7 @@
       <div v-else-if="issuesStore.error" class="ion-text-center ion-padding">
         <ion-icon :icon="alertCircleOutline" size="large" color="danger" />
         <p>{{ issuesStore.error }}</p>
-        <ion-button fill="outline" @click="loadPage">
+        <ion-button fill="outline" @click="loadPage()">
           Reintentar
         </ion-button>
       </div>
@@ -130,13 +130,16 @@ onMounted(() => {
   filters.value = { ...filters.value, project_id: props.projectId };
   // The list is sorted by the last seen by default, and the request
   // says it: the sort of the filters is part of the query.
-  issuesStore.setFilters({ project_id: props.projectId, sort: filters.value.sort });
+  // The filters of the store are replaced, not merged: the store
+  // outlives the view, and a filter of a previous visit would be sent
+  // while the controls show the defaults.
+  issuesStore.replaceFilters({ ...filters.value });
   loadPage();
 });
 
 watch(() => props.projectId, (newId) => {
   filters.value = { ...filters.value, project_id: newId };
-  issuesStore.setFilters({ project_id: newId });
+  issuesStore.replaceFilters({ ...filters.value });
   loadPage();
 });
 

@@ -167,6 +167,64 @@ describe('issue views', () => {
     )
   })
 
+  it('the retry of the list does not send the click event as a cursor', async () => {
+    vi.mocked(api.listProjects).mockResolvedValue([])
+    vi.mocked(api.listIssues).mockRejectedValue(new Error('boom'))
+
+    const wrapper = mount(IssueListView, { global: globalMount })
+    await flushPromises()
+
+    await wrapper.find('ion-button[fill="outline"]').trigger('click')
+    await flushPromises()
+
+    expect(api.listIssues).toHaveBeenLastCalledWith(
+      expect.not.objectContaining({ cursor: expect.anything() }),
+    )
+  })
+
+  it('the list does not keep the filters of a previous visit', async () => {
+    vi.mocked(api.listProjects).mockResolvedValue([])
+    vi.mocked(api.listIssues).mockResolvedValue({
+      data: [],
+      next_cursor: null,
+      prev_cursor: null,
+    })
+
+    const wrapper = mount(IssueListView, { global: globalMount })
+    await flushPromises()
+
+    await wrapper.findComponent(IssueFilters).vm.$emit('update:modelValue', {
+      level: 'error',
+      sort: 'count',
+    })
+    await flushPromises()
+    wrapper.unmount()
+
+    mount(IssueListView, { global: globalMount })
+    await flushPromises()
+
+    expect(api.listIssues).toHaveBeenLastCalledWith(
+      expect.not.objectContaining({ level: expect.anything() }),
+    )
+  })
+
+  it('the detail view shows the failure of a status update', async () => {
+    vi.mocked(api.getIssue).mockResolvedValue({
+      ...makeIssue(),
+      events: [],
+      events_truncated: false,
+    })
+    vi.mocked(api.updateIssueStatus).mockRejectedValue(new Error('boom'))
+
+    const wrapper = mount(IssueDetailView, { props: { id: '1' }, global: globalMount })
+    await flushPromises()
+
+    await wrapper.find('ion-select').trigger('ionChange', { detail: { value: 'resolved' } })
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('Error al actualizar el estado')
+  })
+
   it('the detail view shows the issue and the stack trace and the context of the latest event', async () => {
     const detail: IssueDetail = {
       ...makeIssue(),
