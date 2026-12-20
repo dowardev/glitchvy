@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The sandbox of the demo data accepted an in-memory SQLite database, which belongs to the process that writes in it: the command seeded it, announced a demo that was ready, and the application, which runs in another process, read an empty database. The command refuses an in-memory sandbox now, and it says so instead of announcing a demo that nobody can see.
+- The tests of the demo data depended on the environment of the machine that ran them: with `GLITCHVY_DEMO_PASSWORD` defined, the default password of the demo admin was not the one in use and the assertions about the default one failed. The tests take the environment out of the way and put it back now, so they say the same thing in every environment, and the report of the source of the password is checked for the default one and for the environment one.
+
 - The report of `glitchvy:demo-data` published the default password of the demo admin on every run, so a run with `--password` (or with `GLITCHVY_DEMO_PASSWORD`) reported credentials that could not log in, and it broke the guarantee that the command never prints a password. The report names the account and where its password comes from now, and it publishes the password itself never.
 
 - The unique index of the event id covers the whole table, but the ingest treated every collision as a retry of the same event: an event id already used by another project answered `404` (the row of the other project was not found) instead of a conflict the client can resolve. A collision inside the same project is still answered as a deduplicated retry, and a collision with the event id of another project answers `409` now.

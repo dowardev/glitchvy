@@ -5,6 +5,7 @@
 
 namespace App\Console\Commands;
 
+use App\Support\DemoPasswordSource;
 use Database\Seeders\DemoIssueDataSeeder;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
@@ -60,6 +61,19 @@ class SeedDemoDataCommand extends Command
 
         if (! array_key_exists($connection, config('database.connections'))) {
             $this->error("The database connection [{$connection}] does not exist.");
+
+            return self::FAILURE;
+        }
+
+        // An in-memory database belongs to the process that writes in
+        // it, so the application, which runs in another process, would
+        // read an empty database while the command announces a seeded
+        // demo. The sandbox has to be a file.
+        $database = config("database.connections.{$connection}.database");
+        $inMemory = is_string($database) && str_contains($database, ':memory:');
+
+        if ($inMemory && $connection === 'demo') {
+            $this->error("The sandbox database [{$database}] belongs to a single process, so the application would read an empty database. Use a file instead.");
 
             return self::FAILURE;
         }
@@ -131,23 +145,29 @@ class SeedDemoDataCommand extends Command
      * default one is written in the README and the chosen one belongs
      * to whoever chose it.
      */
-    private function reportHowToRun(string $connection, string $passwordSource): void
+    private function reportHowToRun(string $connection, DemoPasswordSource $passwordSource): void
     {
         $this->newLine();
         $this->line('Login: '.DemoIssueDataSeeder::ADMIN_EMAIL);
 
-        if ($passwordSource === 'default') {
-            $this->line('The password is the default one published in back/README.md.');
-        } else {
-            $origin = $passwordSource === 'option'
-                ? 'the --password option'
-                : 'the GLITCHVY_DEMO_PASSWORD environment variable';
+        // The source is an explicit value, so the report says the
+        // real one and never guesses.
+        $origin = match ($passwordSource) {
+            DemoPasswordSource::Default => 'The password is the default one published in back/README.md.',
+            DemoPasswordSource::Option => 'The password is the one you chose with the --password option.',
+            DemoPasswordSource::Environment => 'The password is the one you chose with the GLITCHVY_DEMO_PASSWORD environment variable.',
+        };
 
-            $this->line("The password is the one you chose with {$origin}.");
-        }
+        $this->line($origin);
 
         if ($connection !== 'demo') {
             $this->line("The demo was seeded in the [{$connection}] connection.");
+
+            $database = config("database.connections.{$connection}.database");
+
+            if (is_string($database) && str_contains($database, ':memory:')) {
+                $this->line('That database belongs to a single process, so the application only sees the demo when it reads from the same process.');
+            }
 
             return;
         }

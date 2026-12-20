@@ -9,6 +9,7 @@ use App\Models\ErrorReport;
 use App\Models\Issue;
 use App\Models\Project;
 use App\Models\User;
+use App\Support\DemoPasswordSource;
 use App\Support\IssueResolver;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\DB;
@@ -64,7 +65,7 @@ class DemoIssueDataSeeder extends Seeder
     /**
      * Where the password came from: option, environment or default.
      */
-    private string $passwordSource = 'default';
+    private DemoPasswordSource $passwordSource = DemoPasswordSource::Default;
 
     public function __construct()
     {
@@ -77,7 +78,7 @@ class DemoIssueDataSeeder extends Seeder
     public function withPassword(string $password): self
     {
         $this->password = $password;
-        $this->passwordSource = 'option';
+        $this->passwordSource = DemoPasswordSource::Option;
 
         return $this;
     }
@@ -88,7 +89,7 @@ class DemoIssueDataSeeder extends Seeder
      * The report of the command uses it to say where the password of
      * the demo account is, without publishing the password itself.
      */
-    public function passwordSource(): string
+    public function passwordSource(): DemoPasswordSource
     {
         return $this->passwordSource;
     }
@@ -106,7 +107,7 @@ class DemoIssueDataSeeder extends Seeder
         $fromProcess = getenv('GLITCHVY_DEMO_PASSWORD');
 
         if (is_string($fromProcess) && $fromProcess !== '') {
-            $this->passwordSource = 'environment';
+            $this->passwordSource = DemoPasswordSource::Environment;
 
             return $fromProcess;
         }
@@ -114,7 +115,7 @@ class DemoIssueDataSeeder extends Seeder
         $fromEnvironment = env('GLITCHVY_DEMO_PASSWORD');
 
         if (is_string($fromEnvironment) && $fromEnvironment !== '') {
-            $this->passwordSource = 'environment';
+            $this->passwordSource = DemoPasswordSource::Environment;
 
             return $fromEnvironment;
         }
@@ -166,7 +167,7 @@ class DemoIssueDataSeeder extends Seeder
             self::ADMIN_EMAIL,
         ));
 
-        if ($this->passwordSource === 'default') {
+        if ($this->passwordSource === DemoPasswordSource::Default) {
             $this->command?->warn(
                 'The demo account uses the default password published in back/README.md. Use --password to choose another one.'
             );

@@ -290,6 +290,11 @@ never printed: it is read from the option, from the environment or from the
 default, in that order. The final report names the account and where its
 password comes from, and it publishes the password itself never.
 
+The sandbox has to be a file: an in-memory database belongs to the process
+that writes in it, so the application, which runs in another process, would
+read an empty database. The command refuses an in-memory sandbox instead of
+announcing a demo that nobody can see.
+
 **The demo lives in its own sandbox.** By default the command writes in the
 `demo` connection, a SQLite file of its own (`back/database/demo.sqlite`), and
 never in the database that the application uses. The first run creates the file

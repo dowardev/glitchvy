@@ -9,6 +9,7 @@ use App\Models\ErrorReport;
 use App\Models\Issue;
 use App\Models\Project;
 use App\Models\User;
+use App\Support\DemoPasswordSource;
 use Database\Seeders\DemoIssueDataSeeder;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
@@ -28,7 +29,10 @@ class SeedDemoDataCommandTest extends TestCase
 
     public function test_it_seeds_the_demo_admin_and_project(): void
     {
-        $exitCode = $this->seedDemo();
+        // The default password is only the default one when the
+        // environment does not choose another, so the environment is
+        // taken out of the way for this assertion.
+        $exitCode = $this->withoutTheDemoPasswordInTheEnvironment(fn (): int => $this->seedDemo());
 
         $this->assertEquals(0, $exitCode);
         $this->assertStringContainsString(DemoIssueDataSeeder::ADMIN_EMAIL, Artisan::output());
@@ -178,6 +182,11 @@ class SeedDemoDataCommandTest extends TestCase
     /**
      * The report names where the password of the demo account comes
      * from, so the reader knows which one to use.
+     *
+     * The source is the one that is really in use, so the test takes
+     * the environment out of the way and then puts it back: the
+     * report has to name the default one and the environment one,
+     * whichever is the real one.
      */
     public function test_the_report_names_the_source_of_the_password(): void
     {
@@ -185,9 +194,96 @@ class SeedDemoDataCommandTest extends TestCase
 
         $this->assertStringContainsString('--password', Artisan::output());
 
-        $this->seedDemo();
+        $this->withoutTheDemoPasswordInTheEnvironment(function (): void {
+            $this->seedDemo();
 
-        $this->assertStringContainsString('back/README.md', Artisan::output());
+            $this->assertStringContainsString('back/README.md', Artisan::output());
+        });
+
+        $this->withTheDemoPasswordInTheEnvironment('clave-del-entorno', function (): void {
+            $this->seedDemo();
+
+            $this->assertStringContainsString('GLITCHVY_DEMO_PASSWORD', Artisan::output());
+        });
+    }
+
+    /**
+     * The report never publishes the password that comes from the
+     * environment either.
+     */
+    public function test_the_report_never_publishes_the_password_of_the_environment(): void
+    {
+        $this->withTheDemoPasswordInTheEnvironment('clave-del-entorno', function (): void {
+            $this->seedDemo();
+        });
+
+        $output = Artisan::output();
+
+        $this->assertStringNotContainsString('clave-del-entorno', $output);
+        $this->assertStringContainsString('GLITCHVY_DEMO_PASSWORD', $output);
+    }
+
+    /**
+     * The source of the password is an explicit value.
+     *
+     * The report of the command and the seeder agree on the source of
+     * the password through a value that cannot be misspelled, so an
+     * unknown source can never be reported as the wrong one.
+     */
+    public function test_the_password_source_is_an_explicit_value(): void
+    {
+        $source = (new DemoIssueDataSeeder)->passwordSource();
+
+        $this->assertInstanceOf(DemoPasswordSource::class, $source);
+    }
+
+    /**
+     * The sandbox has to be a file.
+     *
+     * An in-memory database belongs to the process that writes in it,
+     * so the application, which runs in another process, would read an
+     * empty database while the command announces a seeded demo.
+     */
+    public function test_it_refuses_an_in_memory_sandbox(): void
+    {
+        $this->app['config']->set('database.connections.demo.database', ':memory:');
+
+        $exitCode = Artisan::call('glitchvy:demo-data');
+
+        // The output of the command is read once: it is drained by
+        // the first read.
+        $output = Artisan::output();
+
+        $this->assertSame(1, $exitCode);
+        $this->assertStringContainsString(':memory:', $output);
+        $this->assertStringContainsString('file', $output);
+    }
+
+    /**
+     * The default connection of the application goes back to the one
+     * it had when the demo fails.
+     *
+     * The demo writes in the connection that it names, so a failure
+     * has to leave the application reading from where it was reading.
+     */
+    public function test_it_gives_the_default_connection_back_after_a_failure(): void
+    {
+        // The conflicting event is written before the default
+        // connection moves, so it lands in the database of the suite.
+        $this->breakTheBuild();
+
+        $this->app['config']->set('database.default', 'demo');
+
+        try {
+            $exitCode = $this->seedDemo();
+
+            $this->assertSame(1, $exitCode);
+            $this->assertSame('demo', $this->app['config']->get('database.default'));
+            $this->assertSame('demo', DB::getDefaultConnection());
+        } finally {
+            $this->app['config']->set('database.default', 'sqlite');
+            DB::setDefaultConnection('sqlite');
+        }
     }
 
     public function test_it_refuses_to_take_over_a_project_that_uses_the_demo_slug(): void
@@ -321,6 +417,62 @@ class SeedDemoDataCommandTest extends TestCase
     private function seedDemo(array $parameters = []): int
     {
         return Artisan::call('glitchvy:demo-data', array_merge(['--database' => 'sqlite'], $parameters));
+    }
+
+    /**
+     * Run the callback without the demo password in the environment.
+     *
+     * The password of the demo comes from the environment when it is
+     * there, so the tests that need the default one take it out of
+     * the way and put it back afterwards.
+     */
+    private function withoutTheDemoPasswordInTheEnvironment(callable $callback): mixed
+    {
+        return $this->withTheDemoPasswordInTheEnvironment(null, $callback);
+    }
+
+    /**
+     * Run the callback with the demo password in the environment.
+     *
+     * A null value takes the variable out of the environment, and any
+     * other value puts it there.
+     */
+    private function withTheDemoPasswordInTheEnvironment(?string $value, callable $callback): mixed
+    {
+        $previousProcess = getenv('GLITCHVY_DEMO_PASSWORD');
+        $previousEnv = $_ENV['GLITCHVY_DEMO_PASSWORD'] ?? null;
+        $previousServer = $_SERVER['GLITCHVY_DEMO_PASSWORD'] ?? null;
+
+        if ($value === null) {
+            putenv('GLITCHVY_DEMO_PASSWORD');
+            unset($_ENV['GLITCHVY_DEMO_PASSWORD'], $_SERVER['GLITCHVY_DEMO_PASSWORD']);
+        } else {
+            putenv("GLITCHVY_DEMO_PASSWORD={$value}");
+            $_ENV['GLITCHVY_DEMO_PASSWORD'] = $value;
+            $_SERVER['GLITCHVY_DEMO_PASSWORD'] = $value;
+        }
+
+        try {
+            return $callback();
+        } finally {
+            if (is_string($previousProcess)) {
+                putenv("GLITCHVY_DEMO_PASSWORD={$previousProcess}");
+            } else {
+                putenv('GLITCHVY_DEMO_PASSWORD');
+            }
+
+            if ($previousEnv === null) {
+                unset($_ENV['GLITCHVY_DEMO_PASSWORD']);
+            } else {
+                $_ENV['GLITCHVY_DEMO_PASSWORD'] = $previousEnv;
+            }
+
+            if ($previousServer === null) {
+                unset($_SERVER['GLITCHVY_DEMO_PASSWORD']);
+            } else {
+                $_SERVER['GLITCHVY_DEMO_PASSWORD'] = $previousServer;
+            }
+        }
     }
 
     /**

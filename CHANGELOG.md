@@ -39,6 +39,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   runner installed the empty or bogus content as the ssh identity and the job died later with an opaque
   key error.
 
+**`dowardev/glitchvy-server`** (Laravel)
+
+- The sandbox of the demo data accepted an in-memory SQLite database, which belongs to the process that writes in it: the command seeded it and announced a demo that was ready, while the application, running in another process, read an empty database. The command refuses an in-memory sandbox now.
+- The tests of the demo data depended on the environment of the machine that ran them: with `GLITCHVY_DEMO_PASSWORD` defined, the assertions about the default password of the demo admin failed. The tests take the environment out of the way and put it back now, so they say the same thing in every environment.
+
 **`@dowardev/glitchvy`** (SDK)
 
 - The SDK stored the credential headers a consumer put in `context.data.headers` verbatim (`cookie`, `authorization`, `set-cookie`, `x-api-key`, `x-csrf-token`): the header scrubbing rules existed but nothing called them. The scrubber now applies them to any header bag in the tree (`data.headers`, `data.request.headers`, …), on top of the generic key rules. The SDK's own outbound auth header is built separately and is never touched.
