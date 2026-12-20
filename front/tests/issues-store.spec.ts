@@ -470,7 +470,7 @@ describe('issues store', () => {
     await issuesStore.setStatus(1, 'resolved')
     await flush()
 
-    expect(issuesStore.queuedStatusChanges).toBe(0)
+    expect(issuesStore.queuedStatusIssues).toBe(0)
   })
 
   it('the store releases the queue of an issue when its status change fails', async () => {
@@ -479,7 +479,7 @@ describe('issues store', () => {
     await expect(issuesStore.setStatus(1, 'resolved')).rejects.toThrow()
     await flush()
 
-    expect(issuesStore.queuedStatusChanges).toBe(0)
+    expect(issuesStore.queuedStatusIssues).toBe(0)
   })
 
   it('the queue of an issue is kept while a successor change is waiting', async () => {
@@ -497,7 +497,7 @@ describe('issues store', () => {
     const second = issuesStore.setStatus(1, 'ignored')
 
     await vi.waitFor(() => expect(api.updateIssueStatus).toHaveBeenCalledTimes(1))
-    expect(issuesStore.queuedStatusChanges).toBe(1)
+    expect(issuesStore.queuedStatusIssues).toBe(1)
 
     resolveFirst({ ...issue, status: 'resolved' as const })
     await first
@@ -505,13 +505,47 @@ describe('issues store', () => {
 
     // The successor is still on its way to the server: the entry of the
     // issue belongs to it now.
-    expect(issuesStore.queuedStatusChanges).toBe(1)
+    expect(issuesStore.queuedStatusIssues).toBe(1)
 
     resolveSecond({ ...issue, status: 'ignored' as const })
     await second
     await flush()
 
-    expect(issuesStore.queuedStatusChanges).toBe(0)
+    expect(issuesStore.queuedStatusIssues).toBe(0)
+  })
+
+  it('the counter counts the issues with a pending change, not the changes', async () => {
+    const issue = makeIssue({ id: 1 })
+    const other = makeIssue({ id: 2 })
+    let resolveFirst!: (updated: IssueSummary) => void
+    let resolveSecond!: (updated: IssueSummary) => void
+    vi.mocked(api.updateIssueStatus).mockImplementationOnce(
+      () => new Promise<IssueSummary>(resolve => { resolveFirst = resolve }),
+    )
+    vi.mocked(api.updateIssueStatus).mockImplementationOnce(
+      () => new Promise<IssueSummary>(resolve => { resolveSecond = resolve }),
+    )
+    vi.mocked(api.updateIssueStatus).mockResolvedValue({ ...issue, status: 'resolved' as const })
+
+    const first = issuesStore.setStatus(1, 'resolved')
+    const second = issuesStore.setStatus(1, 'ignored')
+
+    await vi.waitFor(() => expect(api.updateIssueStatus).toHaveBeenCalledTimes(1))
+
+    // Two changes of one issue are one queued issue.
+    expect(issuesStore.queuedStatusIssues).toBe(1)
+
+    // The change of another issue waits for nothing.
+    const otherChange = issuesStore.setStatus(2, 'open')
+    await vi.waitFor(() => expect(api.updateIssueStatus).toHaveBeenCalledTimes(2))
+    expect(issuesStore.queuedStatusIssues).toBe(2)
+
+    resolveFirst({ ...issue, status: 'resolved' as const })
+    resolveSecond({ ...other, status: 'open' as const })
+    await first
+    await second
+    await otherChange
+    await flush()
   })
 
   it('the failed page keeps its cursor for the retry', async () => {
