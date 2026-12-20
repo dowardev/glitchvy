@@ -23,6 +23,16 @@ export const useIssuesStore = defineStore('issues', () => {
   let detailRequestId = 0
   let statusRequestId = 0
 
+  /**
+   * The status change of an issue owns the state of that issue.
+   *
+   * The last change the admin asked for is the one that is published,
+   * and a change of another issue does not cancel it. When the newest
+   * change of an issue fails, the answer of an older one still
+   * publishes: it is the state the server confirmed after the failure.
+   */
+  const statusRequests = new Map<number, { id: number; failed: boolean; published: number }>()
+
   async function fetchPage(cursor?: string): Promise<void> {
     const requestId = ++listRequestId
     loading.value = true
@@ -70,14 +80,26 @@ export const useIssuesStore = defineStore('issues', () => {
   }
 
   async function setStatus(id: number, status: IssueStatus): Promise<void> {
-    // The status change owns the state like the other requests do: the
-    // last change the admin asked for is the one that is published, and
-    // an older answer cannot overwrite it.
     const requestId = ++statusRequestId
+    const previous = statusRequests.get(id)
+    statusRequests.set(id, {
+      id: requestId,
+      failed: false,
+      published: previous?.published ?? 0,
+    })
     error.value = null
     try {
       const updated = await api.updateIssueStatus(id, status)
-      if (requestId !== statusRequestId) return
+      const request = statusRequests.get(id)
+      if (request && request.id !== requestId) {
+        // A newer change of this issue exists: it owns the state, unless
+        // it failed, in which case this answer is the last state the
+        // server confirmed.
+        if (!request.failed || request.published >= requestId) return
+      }
+      if (request) {
+        request.published = requestId
+      }
       const index = list.value.findIndex(i => i.id === id)
       if (index !== -1) {
         list.value[index] = updated
@@ -86,7 +108,9 @@ export const useIssuesStore = defineStore('issues', () => {
         detail.value = { ...detail.value, status: updated.status }
       }
     } catch (err) {
-      if (requestId === statusRequestId) {
+      const request = statusRequests.get(id)
+      if (request && request.id === requestId) {
+        request.failed = true
         error.value = isGlitchvyApiError(err) ? err.message : 'Error al actualizar el estado'
       }
       throw err

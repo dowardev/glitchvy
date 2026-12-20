@@ -279,6 +279,53 @@ describe('issues store', () => {
     expect(issuesStore.list[0].status).toBe('ignored')
   })
 
+  it('a status change of another issue does not cancel the one in flight', async () => {
+    const first = makeIssue({ id: 1 })
+    const second = makeIssue({ id: 2 })
+    issuesStore.list = [first, second]
+    issuesStore.detail = { ...first, events: [], events_truncated: false }
+
+    let resolveOlder!: (updated: IssueSummary) => void
+    vi.mocked(api.updateIssueStatus).mockImplementationOnce(
+      () => new Promise<IssueSummary>(resolve => { resolveOlder = resolve }),
+    )
+    vi.mocked(api.updateIssueStatus).mockResolvedValueOnce({ ...second, status: 'ignored' as const })
+
+    const pending = issuesStore.setStatus(1, 'resolved')
+    await issuesStore.setStatus(2, 'ignored')
+    resolveOlder({ ...first, status: 'resolved' as const })
+    await pending
+
+    // The change of issue 1 is not cancelled by the change of issue 2.
+    expect(issuesStore.list[0].status).toBe('resolved')
+    expect(issuesStore.list[1].status).toBe('ignored')
+    expect(issuesStore.error).toBeNull()
+  })
+
+  it('a failed change does not discard the state the server confirmed before', async () => {
+    const issue = makeIssue({ id: 1 })
+    issuesStore.list = [issue]
+    issuesStore.detail = { ...issue, events: [], events_truncated: false }
+
+    let resolveOlder!: (updated: IssueSummary) => void
+    vi.mocked(api.updateIssueStatus).mockImplementationOnce(
+      () => new Promise<IssueSummary>(resolve => { resolveOlder = resolve }),
+    )
+    vi.mocked(api.updateIssueStatus).mockRejectedValueOnce(new Error('boom'))
+
+    const pending = issuesStore.setStatus(1, 'resolved')
+    await expect(issuesStore.setStatus(1, 'ignored')).rejects.toThrow()
+    expect(issuesStore.error).toBe('Error al actualizar el estado')
+
+    resolveOlder({ ...issue, status: 'resolved' as const })
+    await pending
+
+    // The newest change failed: the state the server confirmed before it
+    // is the one that is shown.
+    expect(issuesStore.list[0].status).toBe('resolved')
+    expect(issuesStore.error).toBe('Error al actualizar el estado')
+  })
+
   it('setFilters merges partial filters', () => {
     issuesStore.setFilters({ level: 'error' })
     issuesStore.setFilters({ status: 'open' })
