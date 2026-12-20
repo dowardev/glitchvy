@@ -357,6 +357,46 @@ describe('issues store', () => {
     expect(issuesStore.error).toBe('Error al actualizar el estado')
   })
 
+  it('a detail response requested before a confirmed change does not overwrite the confirmed status', async () => {
+    const issue = makeIssue({ id: 1 })
+    issuesStore.list = [issue]
+
+    let resolveDetail!: (detail: IssueDetail) => void
+    vi.mocked(api.getIssue).mockImplementationOnce(
+      () => new Promise<IssueDetail>(resolve => { resolveDetail = resolve }),
+    )
+    vi.mocked(api.updateIssueStatus).mockResolvedValueOnce({ ...issue, status: 'resolved' as const })
+
+    const pendingDetail = issuesStore.loadDetail(1)
+    await issuesStore.setStatus(1, 'resolved')
+
+    // The detail was requested before the change: it can carry the status
+    // from before the server confirmed it.
+    resolveDetail({ ...issue, status: 'open' as const, events: [], events_truncated: false })
+    await pendingDetail
+
+    expect(issuesStore.detail?.status).toBe('resolved')
+  })
+
+  it('a list response requested before a confirmed change does not overwrite the confirmed status', async () => {
+    const issue = makeIssue({ id: 1 })
+    issuesStore.list = [issue]
+
+    let resolvePage!: (page: CursorPage<IssueSummary>) => void
+    vi.mocked(api.listIssues).mockImplementationOnce(
+      () => new Promise<CursorPage<IssueSummary>>(resolve => { resolvePage = resolve }),
+    )
+    vi.mocked(api.updateIssueStatus).mockResolvedValueOnce({ ...issue, status: 'resolved' as const })
+
+    const pendingPage = issuesStore.fetchPage()
+    await issuesStore.setStatus(1, 'resolved')
+
+    resolvePage({ data: [makeIssue({ id: 1, status: 'open' })], next_cursor: null, prev_cursor: null })
+    await pendingPage
+
+    expect(issuesStore.list[0].status).toBe('resolved')
+  })
+
   it('the failed page keeps its cursor for the retry', async () => {
     vi.mocked(api.listIssues).mockRejectedValue(new Error('boom'))
 
