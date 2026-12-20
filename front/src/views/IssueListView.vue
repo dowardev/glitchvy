@@ -22,31 +22,38 @@
         <p>Cargando issues...</p>
       </div>
 
-      <div v-else-if="issuesStore.error" class="ion-text-center ion-padding">
-        <ion-icon :icon="alertCircleOutline" size="large" color="danger" />
-        <p>{{ issuesStore.error }}</p>
-        <ion-button fill="outline" @click="loadPage()">
-          Reintentar
-        </ion-button>
-      </div>
+      <template v-else>
+        <!--
+          A failed request does not take the issues that are already
+          loaded off the screen: the failure is told apart from them, and
+          the admin can retry without losing the list.
+        -->
+        <div v-if="issuesStore.error" class="ion-text-center ion-padding">
+          <ion-icon :icon="alertCircleOutline" size="large" color="danger" />
+          <p>{{ issuesStore.error }}</p>
+          <ion-button fill="outline" @click="loadPage()">
+            Reintentar
+          </ion-button>
+        </div>
 
-      <ion-list v-else-if="issuesStore.list.length === 0" lines="none">
-        <ion-item>
-          <ion-label class="ion-text-center">
-            <ion-icon :icon="bugOutline" size="large" color="medium" />
-            <h2>No hay issues</h2>
-            <p>{{ filters.project_id ? 'Para este proyecto' : 'En todos los proyectos' }}</p>
-          </ion-label>
-        </ion-item>
-      </ion-list>
+        <ion-list v-if="issuesStore.list.length === 0 && !issuesStore.error" lines="none">
+          <ion-item>
+            <ion-label class="ion-text-center">
+              <ion-icon :icon="bugOutline" size="large" color="medium" />
+              <h2>No hay issues</h2>
+              <p>{{ filters.project_id ? 'Para este proyecto' : 'En todos los proyectos' }}</p>
+            </ion-label>
+          </ion-item>
+        </ion-list>
 
-      <ion-list v-else lines="full">
-        <IssueListItem
-          v-for="issue in issuesStore.list"
-          :key="issue.id"
-          :issue="issue"
-        />
-      </ion-list>
+        <ion-list v-else-if="issuesStore.list.length > 0" lines="full">
+          <IssueListItem
+            v-for="issue in issuesStore.list"
+            :key="issue.id"
+            :issue="issue"
+          />
+        </ion-list>
+      </template>
 
       <div v-if="issuesStore.nextCursor || issuesStore.prevCursor" class="ion-text-center ion-padding">
         <ion-button

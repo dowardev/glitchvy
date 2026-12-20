@@ -21,6 +21,7 @@ export const useIssuesStore = defineStore('issues', () => {
   // newer one, or the view shows results and cursors of another query.
   let listRequestId = 0
   let detailRequestId = 0
+  let statusRequestId = 0
 
   async function fetchPage(cursor?: string): Promise<void> {
     const requestId = ++listRequestId
@@ -69,9 +70,14 @@ export const useIssuesStore = defineStore('issues', () => {
   }
 
   async function setStatus(id: number, status: IssueStatus): Promise<void> {
+    // The status change owns the state like the other requests do: the
+    // last change the admin asked for is the one that is published, and
+    // an older answer cannot overwrite it.
+    const requestId = ++statusRequestId
     error.value = null
     try {
       const updated = await api.updateIssueStatus(id, status)
+      if (requestId !== statusRequestId) return
       const index = list.value.findIndex(i => i.id === id)
       if (index !== -1) {
         list.value[index] = updated
@@ -80,10 +86,8 @@ export const useIssuesStore = defineStore('issues', () => {
         detail.value = { ...detail.value, status: updated.status }
       }
     } catch (err) {
-      if (isGlitchvyApiError(err)) {
-        error.value = err.message
-      } else {
-        error.value = 'Error al actualizar el estado'
+      if (requestId === statusRequestId) {
+        error.value = isGlitchvyApiError(err) ? err.message : 'Error al actualizar el estado'
       }
       throw err
     }

@@ -208,6 +208,33 @@ describe('issue views', () => {
     )
   })
 
+  it('a failed request keeps the issues on screen and shows the failure', async () => {
+    vi.mocked(api.listProjects).mockResolvedValue([])
+    vi.mocked(api.listIssues).mockResolvedValueOnce({
+      data: [makeIssue()],
+      next_cursor: null,
+      prev_cursor: null,
+    })
+
+    const wrapper = mount(IssueListView, { global: globalMount })
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('TypeError: Undefined variable $foo')
+
+    vi.mocked(api.listIssues).mockRejectedValueOnce(new Error('boom'))
+    await wrapper.findComponent(IssueFilters).vm.$emit('update:modelValue', {
+      level: 'error',
+      sort: 'count',
+    })
+    await flushPromises()
+
+    // The failure of a request does not take the issues that are
+    // already loaded off the screen: the admin still sees them, and
+    // the failure is told apart from them.
+    expect(wrapper.text()).toContain('TypeError: Undefined variable $foo')
+    expect(wrapper.text()).toContain('Error de conexión')
+  })
+
   it('the detail view shows the failure of a status update', async () => {
     vi.mocked(api.getIssue).mockResolvedValue({
       ...makeIssue(),

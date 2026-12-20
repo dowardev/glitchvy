@@ -236,6 +236,49 @@ describe('issues store', () => {
     expect(issuesStore.detail?.id).toBe(2)
   })
 
+  it('an older status response does not publish over a newer one', async () => {
+    const issue = makeIssue()
+    issuesStore.list = [issue]
+    issuesStore.detail = { ...issue, events: [], events_truncated: false }
+
+    let resolveOlder!: (updated: IssueSummary) => void
+    vi.mocked(api.updateIssueStatus).mockImplementationOnce(
+      () => new Promise<IssueSummary>(resolve => { resolveOlder = resolve }),
+    )
+    vi.mocked(api.updateIssueStatus).mockResolvedValueOnce({ ...issue, status: 'ignored' as const })
+
+    const first = issuesStore.setStatus(1, 'resolved')
+    await issuesStore.setStatus(1, 'ignored')
+    resolveOlder({ ...issue, status: 'resolved' as const })
+    await first
+
+    // The status of the last change the admin asked for is the one that
+    // is shown: an older answer cannot publish over a newer one.
+    expect(issuesStore.list[0].status).toBe('ignored')
+    expect(issuesStore.detail?.status).toBe('ignored')
+  })
+
+  it('an older status failure does not publish its error over a newer one', async () => {
+    const issue = makeIssue()
+    issuesStore.list = [issue]
+    issuesStore.detail = { ...issue, events: [], events_truncated: false }
+
+    let rejectOlder!: (reason: Error) => void
+    vi.mocked(api.updateIssueStatus).mockImplementationOnce(
+      () => new Promise<IssueSummary>((_resolve, reject) => { rejectOlder = reject }),
+    )
+    vi.mocked(api.updateIssueStatus).mockResolvedValueOnce({ ...issue, status: 'ignored' as const })
+
+    const first = issuesStore.setStatus(1, 'resolved')
+    await issuesStore.setStatus(1, 'ignored')
+    rejectOlder(new Error('boom'))
+    await expect(first).rejects.toThrow()
+
+    // The last change succeeded: its error is the only one that counts.
+    expect(issuesStore.error).toBeNull()
+    expect(issuesStore.list[0].status).toBe('ignored')
+  })
+
   it('setFilters merges partial filters', () => {
     issuesStore.setFilters({ level: 'error' })
     issuesStore.setFilters({ status: 'open' })
