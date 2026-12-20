@@ -28,6 +28,32 @@ export const useIssuesStore = defineStore('issues', () => {
   let statusRequestId = 0
 
   /**
+   * The order of the requests of the store, not the wall clock.
+   *
+   * A read is compared with the confirmations that happened while it was
+   * in flight, and the clock of the device can move backwards. The store
+   * counts its own requests instead, so the comparison always follows the
+   * order in which the requests were made.
+   */
+  let publicationOrder = 0
+
+  function nextPublicationOrder(): number {
+    publicationOrder += 1
+    return publicationOrder
+  }
+
+  /**
+   * The changes of one issue reach the server one after the other.
+   *
+   * Two changes of the same issue in flight at the same time can reach
+   * the server in the wrong order, and the server applies the last one it
+   * receives. The changes of an issue are queued, so the last change the
+   * admin asked for is the last one the server applies. The changes of
+   * different issues do not wait for each other.
+   */
+  const statusQueues = new Map<number, Promise<void>>()
+
+  /**
    * The status change of an issue owns the state of that issue.
    *
    * The last change the admin asked for is the one that is published,
@@ -36,9 +62,9 @@ export const useIssuesStore = defineStore('issues', () => {
    * fails: it is the state the server confirmed, and only a newer
    * confirmed answer replaces it.
    *
-   * The confirmed status and the moment it was confirmed are kept, so
-   * a response that was requested before the confirmation cannot
-   * publish an older status over it.
+   * The confirmed status and the order in which it was confirmed are
+   * kept, so a response that was requested before the confirmation
+   * cannot publish an older status over it.
    */
   const statusRequests = new Map<
     number,
@@ -61,7 +87,7 @@ export const useIssuesStore = defineStore('issues', () => {
 
   async function fetchPage(cursor?: string): Promise<void> {
     const requestId = ++listRequestId
-    const requestedAt = Date.now()
+    const requestedAt = nextPublicationOrder()
     loading.value = true
     error.value = null
     try {
@@ -93,7 +119,7 @@ export const useIssuesStore = defineStore('issues', () => {
 
   async function loadDetail(id: number): Promise<void> {
     const requestId = ++detailRequestId
-    const requestedAt = Date.now()
+    const requestedAt = nextPublicationOrder()
     detailLoading.value = true
     error.value = null
     try {
@@ -113,8 +139,20 @@ export const useIssuesStore = defineStore('issues', () => {
     }
   }
 
-  async function setStatus(id: number, status: IssueStatus): Promise<void> {
+  function setStatus(id: number, status: IssueStatus): Promise<void> {
     const requestId = ++statusRequestId
+    const previous = statusQueues.get(id) ?? Promise.resolve()
+    // The change waits for the previous change of the same issue, and
+    // runs even when that one failed.
+    const change = previous.then(
+      () => changeStatus(id, status, requestId),
+      () => changeStatus(id, status, requestId),
+    )
+    statusQueues.set(id, change.catch(() => undefined))
+    return change
+  }
+
+  async function changeStatus(id: number, status: IssueStatus, requestId: number): Promise<void> {
     const previous = statusRequests.get(id)
     statusRequests.set(id, {
       id: requestId,
@@ -135,7 +173,7 @@ export const useIssuesStore = defineStore('issues', () => {
       if (request.published >= requestId) return
       request.published = requestId
       request.status = updated.status
-      request.confirmedAt = Date.now()
+      request.confirmedAt = nextPublicationOrder()
       const index = list.value.findIndex(i => i.id === id)
       if (index !== -1) {
         list.value[index] = updated

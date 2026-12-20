@@ -236,7 +236,7 @@ describe('issues store', () => {
     expect(issuesStore.detail?.id).toBe(2)
   })
 
-  it('an older status response does not publish over a newer one', async () => {
+  it('the status of the last change the admin asked for is the one that is published', async () => {
     const issue = makeIssue()
     issuesStore.list = [issue]
     issuesStore.detail = { ...issue, events: [], events_truncated: false }
@@ -248,9 +248,12 @@ describe('issues store', () => {
     vi.mocked(api.updateIssueStatus).mockResolvedValueOnce({ ...issue, status: 'ignored' as const })
 
     const first = issuesStore.setStatus(1, 'resolved')
-    await issuesStore.setStatus(1, 'ignored')
+    const second = issuesStore.setStatus(1, 'ignored')
+
+    await vi.waitFor(() => expect(api.updateIssueStatus).toHaveBeenCalledTimes(1))
     resolveOlder({ ...issue, status: 'resolved' as const })
     await first
+    await second
 
     // The status of the last change the admin asked for is the one that
     // is shown: an older answer cannot publish over a newer one.
@@ -270,9 +273,12 @@ describe('issues store', () => {
     vi.mocked(api.updateIssueStatus).mockResolvedValueOnce({ ...issue, status: 'ignored' as const })
 
     const first = issuesStore.setStatus(1, 'resolved')
-    await issuesStore.setStatus(1, 'ignored')
+    const second = issuesStore.setStatus(1, 'ignored')
+
+    await vi.waitFor(() => expect(api.updateIssueStatus).toHaveBeenCalledTimes(1))
     rejectOlder(new Error('boom'))
     await expect(first).rejects.toThrow()
+    await second
 
     // The last change succeeded: its error is the only one that counts.
     expect(issuesStore.error).toBeNull()
@@ -314,11 +320,13 @@ describe('issues store', () => {
     vi.mocked(api.updateIssueStatus).mockRejectedValueOnce(new Error('boom'))
 
     const pending = issuesStore.setStatus(1, 'resolved')
-    await expect(issuesStore.setStatus(1, 'ignored')).rejects.toThrow()
-    expect(issuesStore.error).toBe('Error al actualizar el estado')
+    const newer = issuesStore.setStatus(1, 'ignored')
 
+    await vi.waitFor(() => expect(api.updateIssueStatus).toHaveBeenCalledTimes(1))
     resolveOlder({ ...issue, status: 'resolved' as const })
     await pending
+    await expect(newer).rejects.toThrow()
+    expect(issuesStore.error).toBe('Error al actualizar el estado')
 
     // The newest change failed: the state the server confirmed before it
     // is the one that is shown.
@@ -326,7 +334,7 @@ describe('issues store', () => {
     expect(issuesStore.error).toBe('Error al actualizar el estado')
   })
 
-  it('a confirmed change survives the failure of a newer change that was still pending', async () => {
+  it('a confirmed change survives the failure of the next change of the same issue', async () => {
     const issue = makeIssue({ id: 1 })
     issuesStore.list = [issue]
     issuesStore.detail = { ...issue, events: [], events_truncated: false }
@@ -343,12 +351,14 @@ describe('issues store', () => {
     const older = issuesStore.setStatus(1, 'resolved')
     const newer = issuesStore.setStatus(1, 'ignored')
 
-    // The server confirms the first change while the second one is still
-    // pending: the confirmation is not thrown away.
+    // The server confirms the first change: the confirmation is not
+    // thrown away.
+    await vi.waitFor(() => expect(api.updateIssueStatus).toHaveBeenCalledTimes(1))
     resolveOlder({ ...issue, status: 'resolved' as const })
     await older
 
-    // The newer change fails afterwards.
+    // The next change of the same issue fails afterwards.
+    await vi.waitFor(() => expect(rejectNewer).toBeTypeOf('function'))
     rejectNewer(new Error('boom'))
     await expect(newer).rejects.toThrow()
 
@@ -395,6 +405,59 @@ describe('issues store', () => {
     await pendingPage
 
     expect(issuesStore.list[0].status).toBe('resolved')
+  })
+
+  it('the status changes of one issue reach the server in the order the admin asked for', async () => {
+    const issue = makeIssue({ id: 1 })
+    issuesStore.list = [issue]
+
+    let resolveFirst!: (updated: IssueSummary) => void
+    vi.mocked(api.updateIssueStatus).mockImplementationOnce(
+      () => new Promise<IssueSummary>(resolve => { resolveFirst = resolve }),
+    )
+    vi.mocked(api.updateIssueStatus).mockResolvedValueOnce({ ...issue, status: 'ignored' as const })
+
+    const first = issuesStore.setStatus(1, 'resolved')
+    const second = issuesStore.setStatus(1, 'ignored')
+
+    // The second change waits for the first one: the server never holds
+    // two changes of the same issue at the same time, so it cannot apply
+    // them in the wrong order.
+    await vi.waitFor(() => expect(api.updateIssueStatus).toHaveBeenCalledTimes(1))
+    expect(api.updateIssueStatus).toHaveBeenCalledTimes(1)
+
+    resolveFirst({ ...issue, status: 'resolved' as const })
+    await first
+    await second
+
+    expect(vi.mocked(api.updateIssueStatus).mock.calls.map(call => call[1])).toEqual(['resolved', 'ignored'])
+    expect(issuesStore.list[0].status).toBe('ignored')
+  })
+
+  it('a confirmed status survives a stale response when the clock moves backwards', async () => {
+    const issue = makeIssue({ id: 1 })
+    issuesStore.list = [issue]
+
+    let resolvePage!: (page: CursorPage<IssueSummary>) => void
+    vi.mocked(api.listIssues).mockImplementationOnce(
+      () => new Promise<CursorPage<IssueSummary>>(resolve => { resolvePage = resolve }),
+    )
+    vi.mocked(api.updateIssueStatus).mockResolvedValueOnce({ ...issue, status: 'resolved' as const })
+
+    const now = vi.spyOn(Date, 'now')
+    now.mockReturnValueOnce(1000)
+    now.mockReturnValue(500)
+
+    const pendingPage = issuesStore.fetchPage()
+    await issuesStore.setStatus(1, 'resolved')
+
+    resolvePage({ data: [makeIssue({ id: 1, status: 'open' })], next_cursor: null, prev_cursor: null })
+    await pendingPage
+
+    // The order of the requests is what decides, not the wall clock.
+    expect(issuesStore.list[0].status).toBe('resolved')
+
+    now.mockRestore()
   })
 
   it('the failed page keeps its cursor for the retry', async () => {
