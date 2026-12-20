@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The title, the name and the message of an issue were written twice: once when the issue was created and once every time an event arrived, so an event that arrived late could overwrite the metadata of the newest event while the issue still pointed at the newest one. The metadata of the latest event has a single writer now, which only writes it when the event is newer than the one the issue points at.
 - The sandbox of the demo data accepted an in-memory SQLite database, which belongs to the process that writes in it: the command seeded it, announced a demo that was ready, and the application, which runs in another process, read an empty database. The command refuses a sandbox of the `demo` connection that is not a file now, and it says so instead of announcing a demo that nobody can see. Another connection seeded on purpose keeps working, with a warning that its data lives in a single process.
 - The refusal of the sandbox did not say what to change, so an operator had to look the sandbox up somewhere else to fix it. The message names the connection, the setting, the environment variable and the default sandbox file now.
 - A SQLite connection whose `database` setting is empty opens a temporary database that also belongs to a single process, so it was not refused. The guard covers it now.
