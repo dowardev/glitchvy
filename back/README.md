@@ -309,11 +309,41 @@ and its schema. To see the demo in the SPA:
 ```bash
 cd back
 php artisan glitchvy:demo-data
-DB_CONNECTION=sqlite DB_DATABASE=$(pwd)/database/demo.sqlite php artisan serve --port=8000
+DB_CONNECTION=demo php artisan serve --port=8000
 
 # in another terminal
 cd front && pnpm dev
 ```
+
+`DB_CONNECTION=demo` makes the API read the sandbox file
+(`back/database/demo.sqlite`). `DB_CONNECTION=sqlite DB_DATABASE=$(pwd)/database/demo.sqlite`
+does the same by hand.
+
+**If the app you open is empty, the API is reading another database.** The
+demo is seeded in its own sandbox on purpose, so the database that the
+application uses by default (`back/database/database.sqlite`) has no demo data
+at all. There are two ways to see the demo, and both are one command:
+
+```bash
+# (a) run the API against the sandbox; the app shows the demo as it is
+cd back
+DB_CONNECTION=demo php artisan serve --port=8000
+
+# (b) seed the demo in the database that the app already uses
+cd back
+php artisan migrate                       # the app needs the schema of #34
+php artisan glitchvy:demo-data --database=mysql   # the connection of your app
+```
+
+Option (b) adds the demo account, the `demo-app` project, its 7 issues and its
+100 events to the database of the application, next to whatever it already
+holds; the command only rewrites the rows of the demo project, so it can be
+run again without duplicating anything.
+
+The connection name is the one of your application, not always `sqlite`: with
+MySQL it is `mysql`, and `php artisan db:show` says which connection and which
+database are in use. That database also needs the schema of this feature, so
+run `php artisan migrate` before seeding it.
 
 The SPA proxies the API to `http://localhost:8000` by default, so it shows the
 demo project, its 7 issues and its 100 events without any further setting. Use
