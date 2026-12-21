@@ -10,10 +10,12 @@ use App\Models\Issue;
 use App\Models\Project;
 use App\Models\User;
 use App\Support\DemoPasswordSource;
+use App\Support\IngestService;
 use App\Support\IssueResolver;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Str;
 use RuntimeException;
 
 /**
@@ -139,14 +141,85 @@ class DemoIssueDataSeeder extends Seeder
 
             $project = $this->project($admin);
 
-            $this->wipe($project);
-
-            return $this->build($project);
+            return $this->seedInto($project);
         });
 
         // The summary is printed after the transaction, so the demo
         // never announces data that was rolled back.
         $this->report($summary);
+    }
+
+    /**
+     * Seed the demo data of a project that the caller owns.
+     *
+     * This is the path of the demo data of the admin SPA: the project
+     * belongs to the admin that is logged in, the wipe and the rebuild
+     * happen in one transaction and the events go through the same
+     * ingest of the SDK, so the demo is grouped by the real
+     * fingerprint and not by hand.
+     *
+     * @return array{issues: int, events: int, project: string}
+     */
+    public function seedInto(Project $project): array
+    {
+        return DB::transaction(function () use ($project): array {
+            $this->wipe($project);
+
+            return $this->build($project);
+        });
+    }
+
+    /**
+     * The demo project of an admin.
+     *
+     * The demo project is a project of its own: the data of the other
+     * projects of the admin is never touched by the demo. The slug of
+     * the demo project is the plain one when it is free, and one with
+     * the id of the admin when it is not, because the slug is unique in
+     * the whole table.
+     */
+    public function projectFor(User $user): Project
+    {
+        foreach ($this->slugsFor($user) as $slug) {
+            $project = Project::where('user_id', $user->id)->where('slug', $slug)->first();
+
+            if ($project !== null) {
+                return $project;
+            }
+        }
+
+        return Project::create([
+            'name' => self::PROJECT_NAME,
+            'slug' => $this->freeSlugFor($user),
+            'user_id' => $user->id,
+        ]);
+    }
+
+    /**
+     * The slugs that the demo project of an admin can have.
+     *
+     * @return array<int, string>
+     */
+    private function slugsFor(User $user): array
+    {
+        return [
+            self::PROJECT_SLUG,
+            self::PROJECT_SLUG.'-'.$user->id,
+        ];
+    }
+
+    /**
+     * A slug that no project uses yet.
+     */
+    private function freeSlugFor(User $user): string
+    {
+        $base = self::PROJECT_SLUG.'-'.$user->id;
+
+        if (! Project::where('slug', $base)->exists()) {
+            return $base;
+        }
+
+        return $base.'-'.Str::lower(Str::random(8));
     }
 
     /**
@@ -210,7 +283,7 @@ class DemoIssueDataSeeder extends Seeder
      */
     private function build(Project $project): array
     {
-        $resolver = app(IssueResolver::class);
+        $ingest = app(IngestService::class);
 
         $events = 0;
         $issues = [];
@@ -218,10 +291,37 @@ class DemoIssueDataSeeder extends Seeder
         foreach ($this->shapes() as $shape) {
             $issue = null;
 
-            foreach ($this->eventsOf($shape) as $event) {
-                $report = $this->createReport($project, $shape, $event);
+            foreach ($this->eventsOf($project, $shape) as $event) {
+                // The event goes through the same ingest of the SDK, so
+                // the demo is stored, deduplicated and grouped by the
+                // real fingerprint.
+                $result = $ingest->ingest($project, $this->payloadOf($shape, $event));
 
-                $issue = $resolver->groupAndCount($report) ?? $issue;
+                // A conflict means the event id is already in use by
+                // another project. The demo does not have an answer for
+                // that, and it must not write the demo with half of its
+                // events, so the transaction is rolled back with a
+                // message that says what happened.
+                if ($result->report === null) {
+                    throw new RuntimeException(sprintf(
+                        'The event id "%s" of the demo data is already in use by another project. The demo data was not seeded.',
+                        $result->eventId,
+                    ));
+                }
+
+                $report = $result->report;
+
+                // The date of the event is written directly: it describes when
+                // the failure happened, not when the demo was seeded.
+                DB::table('error_reports')->where('id', $report->id)->update([
+                    'created_at' => $event['at'],
+                    'updated_at' => $event['at'],
+                ]);
+
+                $report->created_at = $event['at'];
+                $report->updated_at = $event['at'];
+
+                $issue = $result->issue ?? $issue;
 
                 $events++;
             }
@@ -232,7 +332,7 @@ class DemoIssueDataSeeder extends Seeder
 
             // The rebuild puts the counters, the level and the dates of
             // the issue exactly where the events say they are.
-            $resolver->rebuild($issue);
+            app(IssueResolver::class)->rebuild($issue);
 
             if ($shape['status'] !== 'open') {
                 DB::table('issues')->where('id', $issue->id)->update([
@@ -248,6 +348,44 @@ class DemoIssueDataSeeder extends Seeder
             'issues' => count($issues),
             'events' => $events,
             'project' => $project->name,
+        ];
+    }
+
+    /**
+     * The payload of one event of a shape.
+     *
+     * It is the payload of an event of an SDK: the same fields, with
+     * the same names, so the demo travels the same path as a real
+     * event.
+     *
+     * @param  array<string, mixed>  $shape
+     * @param  array<string, mixed>  $event
+     * @return array<string, mixed>
+     */
+    private function payloadOf(array $shape, array $event): array
+    {
+        return [
+            'event_id' => $event['event_id'],
+            'app_version' => $event['app_version'],
+            'environment' => $event['environment'],
+            'platform' => $shape['platform'] ?? 'web',
+            'route' => $event['route'],
+            'user_agent' => $shape['user_agent'] ?? 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
+            'level' => $event['level'],
+            'error_name' => $shape['name'],
+            'error_message' => $event['message'],
+            'error_type' => $shape['type'],
+            'error_stack' => $shape['stack'] ?? null,
+            'entity_type' => $shape['entity_type'] ?? null,
+            'entity_id' => $event['user_id'],
+            'operation' => $shape['operation'] ?? null,
+            'tags' => $shape['tags'] ?? ['backend'],
+            'data' => ['request_id' => $event['event_id']],
+            'user_id' => $event['user_id'],
+            'user_payload' => ['id' => $event['user_id'], 'email' => 'user'.$event['user_id'].'@example.com'],
+            'breadcrumbs' => [
+                ['type' => 'navigation', 'data' => ['from' => '/dashboard', 'to' => $event['route']]],
+            ],
         ];
     }
 
@@ -315,50 +453,6 @@ class DemoIssueDataSeeder extends Seeder
     }
 
     /**
-     * Create one event of a shape.
-     */
-    private function createReport(Project $project, array $shape, array $event): ErrorReport
-    {
-        $report = ErrorReport::create([
-            'project_id' => $project->id,
-            'event_id' => $event['event_id'],
-            'app_version' => $event['app_version'],
-            'environment' => $event['environment'],
-            'platform' => $shape['platform'] ?? 'web',
-            'route' => $event['route'],
-            'user_agent' => $shape['user_agent'] ?? 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
-            'level' => $event['level'],
-            'error_name' => $shape['name'],
-            'error_message' => $event['message'],
-            'error_type' => $shape['type'],
-            'error_stack' => $shape['stack'] ?? null,
-            'entity_type' => $shape['entity_type'] ?? null,
-            'entity_id' => $event['user_id'],
-            'operation' => $shape['operation'] ?? null,
-            'tags' => $shape['tags'] ?? ['backend'],
-            'data' => ['request_id' => $event['event_id']],
-            'user_id' => $event['user_id'],
-            'user_payload' => ['id' => $event['user_id'], 'email' => 'user'.$event['user_id'].'@example.com'],
-            'breadcrumbs' => [
-                ['type' => 'navigation', 'data' => ['from' => '/dashboard', 'to' => $event['route']]],
-            ],
-            'status' => 'open',
-        ]);
-
-        // The date of the event is written directly: it describes when
-        // the failure happened, not when the demo was seeded.
-        DB::table('error_reports')->where('id', $report->id)->update([
-            'created_at' => $event['at'],
-            'updated_at' => $event['at'],
-        ]);
-
-        $report->created_at = $event['at'];
-        $report->updated_at = $event['at'];
-
-        return $report;
-    }
-
-    /**
      * The events of a shape.
      *
      * The events are ordered from the oldest to the newest, so the id
@@ -367,7 +461,7 @@ class DemoIssueDataSeeder extends Seeder
      *
      * @return array<int, array<string, mixed>>
      */
-    private function eventsOf(array $shape): array
+    private function eventsOf(Project $project, array $shape): array
     {
         $events = [];
         $now = now();
@@ -387,7 +481,7 @@ class DemoIssueDataSeeder extends Seeder
             }
 
             $events[] = [
-                'event_id' => $this->eventId($shape['key'], $index),
+                'event_id' => self::eventIdFor($project->slug, $shape['key'], $index),
                 'at' => $at,
                 'user_id' => ($index % (int) $shape['users']) + 1,
                 'level' => $level,
@@ -437,13 +531,20 @@ class DemoIssueDataSeeder extends Seeder
     /**
      * A deterministic event id.
      *
-     * The id is built from the shape and the index of the event, so
-     * the same seed always produces the same ids and the unique index
-     * of the event id holds.
+     * The id is built from the project, the shape and the index of the
+     * event, so the same seed always produces the same ids and the
+     * unique index of the event id holds.
+     *
+     * The project is part of the id because the event id is unique in
+     * the whole table, not only inside a project: the demo of one admin
+     * cannot reuse the event id of the demo of another one. The slug of
+     * the project is used, and not its id, because the slug is known
+     * before the project is created and because it does not change when
+     * the demo is seeded again.
      */
-    private function eventId(string $shapeKey, int $index): string
+    public static function eventIdFor(string $projectSlug, string $shapeKey, int $index): string
     {
-        $hash = sha1('glitchvy-demo-'.$shapeKey.'-'.$index);
+        $hash = sha1('glitchvy-demo-'.$projectSlug.'-'.$shapeKey.'-'.$index);
 
         return sprintf(
             '%s-%s-4%s-8%s-%s',

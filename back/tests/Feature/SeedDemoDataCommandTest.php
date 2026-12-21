@@ -18,15 +18,6 @@ use Tests\TestCase;
 
 class SeedDemoDataCommandTest extends TestCase
 {
-    /**
-     * The event id of the first event of the demo.
-     *
-     * The demo derives its event ids from the name of its shape and
-     * its index, so the id of the first event of the first shape is
-     * the same on every run.
-     */
-    private const FIRST_DEMO_EVENT_ID = '59586724-cef4-4776-8abe-3072817482dd';
-
     public function test_it_seeds_the_demo_admin_and_project(): void
     {
         // The default password is only the default one when the
@@ -468,7 +459,11 @@ class SeedDemoDataCommandTest extends TestCase
     private function breakTheBuild(): void
     {
         ErrorReport::factory()->create([
-            'event_id' => self::FIRST_DEMO_EVENT_ID,
+            'event_id' => DemoIssueDataSeeder::eventIdFor(
+                DemoIssueDataSeeder::PROJECT_SLUG,
+                'type-error',
+                0,
+            ),
         ]);
     }
 

@@ -189,6 +189,16 @@ sends a first-party origin can revoke its token instead of getting a `419`.
 | `POST` | `/api/auth/login` | Login (session for a browser, token for an API client) |
 | `POST` | `/api/auth/logout` | End the session or revoke the current token |
 | `GET` | `/api/auth/me` | Current user |
+| `POST` | `/api/demo-data` | Seed the demo data of the authenticated admin (development only) |
+
+**Demo data for the SPA:** `POST /api/demo-data` seeds a demo project of the
+authenticated admin with 100 events of 7 failures grouped into 7 issues, and
+answers `201` with the project and the counters. The events travel the real
+ingest, so the demo shows the grouping that the product really does, and
+seeding it twice does not duplicate anything. The endpoint refuses the
+production environment (`403`) unless `GLITCHVY_DEMO_DATA_ENABLED=true` turns
+it on explicitly. The button of the admin SPA that calls it only exists in the
+development build.
 
 `POST /api/auth/login` is rate limited per IP and email
 (`GLITCHVY_LOGIN_RATE_LIMIT`): past the budget it answers `429`.

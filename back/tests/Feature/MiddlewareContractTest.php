@@ -214,6 +214,7 @@ class MiddlewareContractTest extends TestCase
             'auth.login',
             'auth.logout',
             'auth.me',
+            'demo-data.store',
             'glitchvy.csrf-cookie',
             'glitchvy.errors.index',
             'glitchvy.errors.show',

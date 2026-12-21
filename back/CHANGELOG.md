@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- The admin SPA can ask the server for the demo data of the admin that is logged in: `POST /api/demo-data` seeds a demo project of that admin with 100 events of 7 failures grouped into 7 issues, and answers `201` with the project and the counters. The events travel the real ingest (the same event id, the same sanitization, the same deduplication and the same fingerprint as the events of the SDK), so the demo shows the grouping that the product really does, and seeding it twice does not duplicate anything. The endpoint refuses the production environment (`403`) unless `GLITCHVY_DEMO_DATA_ENABLED=true` turns it on explicitly.
+- The logic of the ingest lived in the controller, so every other caller had to copy it. It lives in `App\Support\IngestService` now: the controller, the demo data and the backfill call the same service, and what the ingest did (`created`, `deduplicated` or `conflict`) is a value object instead of a status that each caller had to read from the body of the answer.
+- The event id of the demo data was derived from the shape of the event and its index, and the event id is unique in the whole table: the demo of a second admin collided with the demo of the first one, and the seeding failed in the middle of the transaction. The event id is derived from the project too, so the demo of each admin is its own, and a collision stops the seeding with a message that says what happened instead of failing with a null reference.
+
 ### Fixed
 
 - The title, the name and the message of an issue were written twice: once when the issue was created and once every time an event arrived, so an event that arrived late could overwrite the metadata of the newest event while the issue still pointed at the newest one. The metadata of the latest event has a single writer now, which only writes it when the event is newer than the one the issue points at.

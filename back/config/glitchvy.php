@@ -58,4 +58,17 @@ return [
     |
     */
     'storage_disk' => env('GLITCHVY_STORAGE_DISK', env('GLITCHVY_SCREENSHOT_DISK', 'private')),
+
+    /*
+    |--------------------------------------------------------------------------
+    | Demo Data of the Admin SPA
+    |--------------------------------------------------------------------------
+    |
+    | The button of the SPA that seeds the demo data of the admin calls
+    | an endpoint that refuses to run in the production environment.
+    | This switch turns it on there, for a self-hosted instance that
+    | wants to show the demo.
+    |
+    */
+    'demo_data_enabled' => filter_var(env('GLITCHVY_DEMO_DATA_ENABLED', false), FILTER_VALIDATE_BOOLEAN),
 ];
