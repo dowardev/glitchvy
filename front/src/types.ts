@@ -158,6 +158,22 @@ export interface CreateApiKeyResponse {
   plaintext: string
 }
 
+/**
+ * What the demo data seeding answered.
+ *
+ * The demo data is seeded in a project of the admin that is logged in,
+ * and the answer says which project it was and how much data it holds.
+ */
+export interface DemoDataResult {
+  project: {
+    id: number
+    name: string
+    slug: string
+  }
+  issues: number
+  events: number
+}
+
 export interface LoginRequest {
   email: string
   password: string

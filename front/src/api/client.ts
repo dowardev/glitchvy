@@ -16,6 +16,7 @@ import type {
   CreateProjectRequest,
   CreateApiKeyRequest,
   CreateApiKeyResponse,
+  DemoDataResult,
   LoginRequest,
   LoginResponse,
   User,
@@ -221,6 +222,21 @@ export const api = {
     return request<CreateApiKeyResponse>(`/projects/${projectId}/api-keys`, {
       method: 'POST',
       body: JSON.stringify(data),
+    })
+  },
+
+  // Demo data: /api/demo-data
+  /**
+   * Seed the demo data of the admin that is logged in.
+   *
+   * The data is seeded in a project of its own, through the same ingest
+   * of the SDK, so the events of the demo are grouped by the real
+   * fingerprint. The endpoint refuses to run in the production
+   * environment.
+   */
+  async seedDemoData(): Promise<DemoDataResult> {
+    return request<DemoDataResult>('/demo-data', {
+      method: 'POST',
     })
   },
 

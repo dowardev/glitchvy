@@ -173,6 +173,10 @@ front/
 ### Projects & API Keys
 - Project CRUD
 - API key generation with one-time plaintext display
+
+### Demo data (development only)
+- The projects view has a button that seeds the demo data of the admin that is logged in, so the SPA can be seen with grouped issues without a command in a terminal. The button only exists in the development build (`import.meta.env.DEV`), so a deployment never shows it.
+- The button calls `POST /api/demo-data`, which seeds a demo project of that admin through the real ingest, and says what it seeded with a toast (the number of issues and events). The endpoint refuses the production environment unless `GLITCHVY_DEMO_DATA_ENABLED=true` turns it on explicitly.
 - Copy to clipboard support
 
 ## API Integration
