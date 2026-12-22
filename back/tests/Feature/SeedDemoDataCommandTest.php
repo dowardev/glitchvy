@@ -425,9 +425,10 @@ class SeedDemoDataCommandTest extends TestCase
         $this->assertSame(100, ErrorReport::where('project_id', $demo->id)->count());
     }
 
-    // The command adopts the demo project of the versions before the
-    // marker: the baseline demo did not name the project in the id.
-    public function test_it_adopts_the_demo_project_of_the_versions_before_the_marker(): void
+    // The command does not adopt a project on its own: the data of the
+    // demo can be forged by anybody who can ingest an event, so owning
+    // it does not make a project the demo. Only the operator can.
+    public function test_it_does_not_adopt_a_project_that_owns_the_demo_data_without_the_operator(): void
     {
         $admin = User::factory()->create(['email' => DemoIssueDataSeeder::ADMIN_EMAIL]);
         $legacy = Project::factory()->create(['name' => 'Demo App', 'slug' => DemoIssueDataSeeder::PROJECT_SLUG, 'user_id' => $admin->id]);
@@ -442,11 +443,77 @@ class SeedDemoDataCommandTest extends TestCase
 
         $this->assertSame(0, $exitCode);
 
-        // The published project was adopted and the demo was rebuilt in
-        // it: there is no second demo beside it.
+        // The project is not the demo: it was not marked and its data
+        // was not touched.
+        $this->assertFalse((bool) $legacy->fresh()->is_demo);
+        $this->assertSame(100, ErrorReport::where('project_id', $legacy->id)->count());
+
+        // The demo landed in a project of its own, marked as demo.
+        $demo = Project::where('user_id', $admin->id)->where('is_demo', true)->firstOrFail();
+
+        $this->assertNotSame($legacy->id, $demo->id);
+        $this->assertSame(100, ErrorReport::where('project_id', $demo->id)->count());
+    }
+
+    // The operator names the legacy project, and only then it is
+    // adopted: the act is explicit and the demo data is still the
+    // guard that says the named project is the demo.
+    public function test_it_adopts_the_demo_project_named_by_the_operator(): void
+    {
+        $admin = User::factory()->create(['email' => DemoIssueDataSeeder::ADMIN_EMAIL]);
+        $legacy = Project::factory()->create(['name' => 'Demo App', 'slug' => DemoIssueDataSeeder::PROJECT_SLUG, 'user_id' => $admin->id]);
+
+        foreach (DemoIssueDataSeeder::shapes() as $shape) {
+            for ($index = 0; $index < (int) $shape['count']; $index++) {
+                ErrorReport::factory()->create(['project_id' => $legacy->id, 'event_id' => DemoIssueDataSeeder::eventIdFor(null, $shape['key'], $index)]);
+            }
+        }
+
+        $exitCode = $this->seedDemo(['--adopt-legacy' => DemoIssueDataSeeder::PROJECT_SLUG]);
+
+        $this->assertSame(0, $exitCode);
+
+        // The named project was adopted and the demo was rebuilt in it:
+        // there is no second demo beside it.
         $this->assertTrue((bool) $legacy->fresh()->is_demo);
         $this->assertSame(1, Project::where('user_id', $admin->id)->count());
         $this->assertSame(100, ErrorReport::where('project_id', $legacy->id)->count());
+    }
+
+    // A project that does not own the data of the demo is not adopted,
+    // even when the operator names it: the data is the guard, so its
+    // data is not touched.
+    public function test_it_refuses_to_adopt_a_project_that_does_not_own_the_demo_data(): void
+    {
+        $admin = User::factory()->create(['email' => DemoIssueDataSeeder::ADMIN_EMAIL]);
+        $ordinary = Project::factory()->create(['name' => 'Ordinary', 'slug' => 'ordinary-app', 'user_id' => $admin->id]);
+        $event = ErrorReport::factory()->create(['project_id' => $ordinary->id]);
+
+        $exitCode = $this->seedDemo(['--adopt-legacy' => 'ordinary-app']);
+
+        $this->assertSame(1, $exitCode);
+        $this->assertStringContainsString('ordinary-app', Artisan::output());
+
+        // The project was not adopted and its data is intact.
+        $this->assertFalse((bool) $ordinary->fresh()->is_demo);
+        $this->assertSame(1, ErrorReport::where('project_id', $ordinary->id)->count());
+        $this->assertDatabaseHas('error_reports', ['id' => $event->id]);
+    }
+
+    public function test_it_refuses_to_adopt_a_project_that_does_not_exist(): void
+    {
+        $exitCode = $this->seedDemo(['--adopt-legacy' => 'missing-app']);
+
+        $this->assertSame(1, $exitCode);
+        $this->assertStringContainsString('missing-app', Artisan::output());
+    }
+
+    public function test_it_refuses_an_empty_adoption_option(): void
+    {
+        $exitCode = $this->seedDemo(['--adopt-legacy' => '']);
+
+        $this->assertSame(1, $exitCode);
+        $this->assertStringContainsString('--adopt-legacy', Artisan::output());
     }
 
     public function test_it_refuses_to_take_over_a_project_that_uses_the_demo_slug(): void

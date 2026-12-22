@@ -69,6 +69,11 @@ class DemoIssueDataSeeder extends Seeder
      */
     private DemoPasswordSource $passwordSource = DemoPasswordSource::Default;
 
+    /**
+     * The slug of the legacy project that the operator named, if any.
+     */
+    private ?string $legacyAdoptionSlug = null;
+
     public function __construct()
     {
         $this->password = $this->resolvePassword();
@@ -94,6 +99,23 @@ class DemoIssueDataSeeder extends Seeder
     public function passwordSource(): DemoPasswordSource
     {
         return $this->passwordSource;
+    }
+
+    /**
+     * The demo project of the versions before the marker, named by the
+     * operator.
+     *
+     * The adoption is an explicit act: the data of the demo can be
+     * forged by anybody who can ingest an event, so it does not prove
+     * that a project is the demo, and the command never adopts one on
+     * its own. The operator names the project, and only then it is
+     * adopted.
+     */
+    public function withLegacyAdoption(?string $slug): self
+    {
+        $this->legacyAdoptionSlug = $slug;
+
+        return $this;
     }
 
     /**
@@ -219,23 +241,35 @@ class DemoIssueDataSeeder extends Seeder
     }
 
     /**
-     * Adopt the demo project of the versions before the marker: the
-     * proof is the whole dataset of the demo, read in the migration.
+     * Adopt the demo project of the versions before the marker, the
+     * one that the operator named.
+     *
+     * The data of the demo is the guard of the adoption: a project
+     * that does not own it is not the demo, so it is not adopted and
+     * its data is not touched.
      */
-    public function adoptLegacyDemoProject(User $user): ?Project
+    public function adoptLegacyDemoProject(User $user, string $slug): Project
     {
-        foreach (Project::where('user_id', $user->id)->get() as $candidate) {
-            if (! $this->ownsDemoEvents($candidate)) {
-                continue;
-            }
+        $project = Project::where('user_id', $user->id)->where('slug', $slug)->first();
 
-            $candidate->is_demo = true;
-            $candidate->save();
-
-            return $candidate;
+        if ($project === null) {
+            throw new RuntimeException(sprintf(
+                'The project "%s" does not exist for the demo account, so it was not adopted and no data was touched.',
+                $slug,
+            ));
         }
 
-        return null;
+        if (! $this->ownsDemoEvents($project)) {
+            throw new RuntimeException(sprintf(
+                'The project "%s" does not own the data of the demo, so it was not adopted and its data was not touched.',
+                $slug,
+            ));
+        }
+
+        $project->is_demo = true;
+        $project->save();
+
+        return $project;
     }
 
     /**
@@ -358,7 +392,7 @@ class DemoIssueDataSeeder extends Seeder
             ));
         }
 
-        if ($user !== null && $project === null) {
+        if ($user !== null && $project === null && $this->legacyAdoptionSlug === null) {
             throw new RuntimeException(sprintf(
                 'The account "%s" already exists and does not own the demo project. The demo data was not seeded, to avoid overwriting an account that is not the demo one.',
                 self::ADMIN_EMAIL,
@@ -504,9 +538,16 @@ class DemoIssueDataSeeder extends Seeder
      */
     private function project(User $admin): Project
     {
+        // The adoption of a project of the versions before the marker
+        // is the act of the operator, who names it: nothing is adopted
+        // without that name.
+        if ($this->legacyAdoptionSlug !== null) {
+            return $this->adoptLegacyDemoProject($admin, $this->legacyAdoptionSlug);
+        }
+
         // The plain slug is the one of the demo account, so the
         // command keeps publishing it.
-        return $this->adoptLegacyDemoProject($admin) ?? $this->demoProjectFor($admin, [
+        return $this->demoProjectFor($admin, [
             self::PROJECT_SLUG,
             self::PROJECT_SLUG.'-'.$admin->id,
         ]);

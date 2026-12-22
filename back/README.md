@@ -288,6 +288,9 @@ php artisan glitchvy:demo-data --password=mi-clave
 
 # Seed another connection on purpose (the default is the sandbox)
 php artisan glitchvy:demo-data --database=sqlite
+
+# Adopt the demo project of the versions before the marker (only when you name it)
+php artisan glitchvy:demo-data --adopt-legacy=demo-app
 ```
 
 **Demo data:** `glitchvy:demo-data` seeds a sandbox project (`demo-app`) with
@@ -363,10 +366,28 @@ The command only rewrites the rows of the demo project, so it can be run as many
 times as needed without duplicating the data, and it never touches the data of
 another project.
 
+**The demo of the versions before the marker is adopted only when you name it.**
+A demo project that was created before the marker existed (`projects.is_demo`)
+is recognized by the data it owns, and that data can be forged by anybody who
+can ingest an event, so the command never adopts a project on its own: it would
+risk adopting an ordinary project and rebuilding it, which destroys its data.
+When the demo of an old installation has to be migrated, name it explicitly:
+
+```bash
+php artisan glitchvy:demo-data --adopt-legacy=demo-app
+```
+
+The command adopts that project only when it owns the whole data of the demo,
+and it refuses (with a message that says so, and without touching anything)
+when the named project does not exist or does not own it. Without the option,
+the demo lands in a project of its own, and the project of the old installation
+keeps its data.
+
 The command refuses to run instead of guessing when something is not a sandbox:
 
 - it does nothing in the `production` environment;
 - it does nothing when the `--password` option is empty;
+- it does nothing when the `--adopt-legacy` option is empty;
 - it does nothing when the `--database` option is empty or names a connection
   that does not exist;
 - it does nothing when the slug `demo-app` belongs to a project of another

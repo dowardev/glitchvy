@@ -21,7 +21,8 @@ class SeedDemoDataCommand extends Command
      */
     protected $signature = 'glitchvy:demo-data
                             {--password= : The password of the demo admin (default: demo1234)}
-                            {--database=demo : The database connection to seed (the isolated sandbox by default)}';
+                            {--database=demo : The database connection to seed (the isolated sandbox by default)}
+                            {--adopt-legacy= : The slug of the demo project of the versions before the marker, adopted only when the operator names it}';
 
     /**
      * The console command description.
@@ -45,6 +46,14 @@ class SeedDemoDataCommand extends Command
 
         if ($password !== null && (! is_string($password) || trim($password) === '')) {
             $this->error('The --password option cannot be empty.');
+
+            return self::FAILURE;
+        }
+
+        $adoption = $this->option('adopt-legacy');
+
+        if ($adoption !== null && (! is_string($adoption) || trim($adoption) === '')) {
+            $this->error('The --adopt-legacy option cannot be empty.');
 
             return self::FAILURE;
         }
@@ -104,6 +113,14 @@ class SeedDemoDataCommand extends Command
         }
 
         $seeder->setCommand($this);
+
+        // The adoption of a project of the versions before the marker is
+        // the act of the operator: the data of the demo can be forged
+        // by anybody who can ingest an event, so the command never
+        // adopts a project on its own.
+        if (is_string($adoption)) {
+            $seeder->withLegacyAdoption(trim($adoption));
+        }
 
         $original = config('database.default');
 
