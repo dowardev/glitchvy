@@ -425,6 +425,30 @@ class SeedDemoDataCommandTest extends TestCase
         $this->assertSame(100, ErrorReport::where('project_id', $demo->id)->count());
     }
 
+    // The command adopts the demo project of the versions before the
+    // marker: the baseline demo did not name the project in the id.
+    public function test_it_adopts_the_demo_project_of_the_versions_before_the_marker(): void
+    {
+        $admin = User::factory()->create(['email' => DemoIssueDataSeeder::ADMIN_EMAIL]);
+        $legacy = Project::factory()->create(['name' => 'Demo App', 'slug' => DemoIssueDataSeeder::PROJECT_SLUG, 'user_id' => $admin->id]);
+
+        foreach (DemoIssueDataSeeder::shapes() as $shape) {
+            for ($index = 0; $index < (int) $shape['count']; $index++) {
+                ErrorReport::factory()->create(['project_id' => $legacy->id, 'event_id' => DemoIssueDataSeeder::eventIdFor(null, $shape['key'], $index)]);
+            }
+        }
+
+        $exitCode = $this->seedDemo();
+
+        $this->assertSame(0, $exitCode);
+
+        // The published project was adopted and the demo was rebuilt in
+        // it: there is no second demo beside it.
+        $this->assertTrue((bool) $legacy->fresh()->is_demo);
+        $this->assertSame(1, Project::where('user_id', $admin->id)->count());
+        $this->assertSame(100, ErrorReport::where('project_id', $legacy->id)->count());
+    }
+
     public function test_it_refuses_to_take_over_a_project_that_uses_the_demo_slug(): void
     {
         $owner = User::factory()->create();

@@ -251,6 +251,67 @@ class AdminDemoDataControllerTest extends \Tests\TestCase
         }
     }
 
+    // The demo never adopts an ordinary project: the proof of the
+    // adoption is the whole dataset of the demo, read in the migration.
+    public function test_it_does_not_adopt_an_ordinary_project_that_owns_the_event_ids_of_the_demo(): void
+    {
+        $user = User::factory()->create();
+        Sanctum::actingAs($user);
+
+        // An ordinary project with one forged event id of the demo.
+        $ordinary = Project::factory()->create(['name' => 'Demo App', 'slug' => DemoIssueDataSeeder::PROJECT_SLUG, 'user_id' => $user->id]);
+        ErrorReport::factory()->create(['project_id' => $ordinary->id]);
+        ErrorReport::factory()->create([
+            'project_id' => $ordinary->id,
+            'event_id' => DemoIssueDataSeeder::eventIdFor($ordinary->slug, DemoIssueDataSeeder::shapeKeys()[0], 0),
+        ]);
+
+        // The demo of the versions before the marker: the request path
+        // does not migrate its identity either.
+        $legacy = Project::factory()->create(['name' => 'Demo App', 'slug' => DemoIssueDataSeeder::PROJECT_SLUG.'-legacy', 'user_id' => $user->id]);
+
+        foreach (DemoIssueDataSeeder::shapes() as $shape) {
+            for ($index = 0; $index < (int) $shape['count']; $index++) {
+                ErrorReport::factory()->create(['project_id' => $legacy->id, 'event_id' => DemoIssueDataSeeder::eventIdFor(null, $shape['key'], $index)]);
+            }
+        }
+
+        $this->postJson('/api/demo-data')->assertStatus(201);
+
+        // Neither project was adopted and both keep their data.
+        $this->assertFalse((bool) $ordinary->fresh()->is_demo);
+        $this->assertFalse((bool) $legacy->fresh()->is_demo);
+        $this->assertSame(2, ErrorReport::where('project_id', $ordinary->id)->count());
+        $this->assertSame(100, ErrorReport::where('project_id', $legacy->id)->count());
+
+        $demo = Project::where('user_id', $user->id)->where('is_demo', true)->firstOrFail();
+
+        $this->assertNotSame($ordinary->id, $demo->id);
+        $this->assertNotSame($legacy->id, $demo->id);
+    }
+
+    /**
+     * The slug of the demo of an admin is deterministic: two concurrent
+     * requests for the same admin compete for the same one, so the demo
+     * of an admin ends up being one project.
+     */
+    public function test_it_uses_a_deterministic_slug_when_the_first_one_is_taken(): void
+    {
+        $user = User::factory()->create();
+        Sanctum::actingAs($user);
+
+        Project::factory()->create([
+            'slug' => DemoIssueDataSeeder::PROJECT_SLUG.'-'.$user->id,
+            'user_id' => $user->id,
+        ]);
+
+        $this->postJson('/api/demo-data')->assertStatus(201);
+
+        $demo = Project::where('user_id', $user->id)->where('is_demo', true)->firstOrFail();
+
+        $this->assertSame(DemoIssueDataSeeder::PROJECT_SLUG.'-'.$user->id.'-demo', $demo->slug);
+    }
+
     public function test_it_refuses_to_seed_in_production(): void
     {
         $user = User::factory()->create();
