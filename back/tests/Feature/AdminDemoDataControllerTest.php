@@ -9,7 +9,9 @@ use App\Models\ErrorReport;
 use App\Models\Issue;
 use App\Models\Project;
 use App\Models\User;
+use Database\Seeders\DemoIssueDataSeeder;
 use Laravel\Sanctum\Sanctum;
+use RuntimeException;
 
 class AdminDemoDataControllerTest extends \Tests\TestCase
 {
@@ -119,6 +121,134 @@ class AdminDemoDataControllerTest extends \Tests\TestCase
         $secondEventIds = ErrorReport::where('project_id', $secondProject->id)->pluck('event_id');
 
         $this->assertEmpty($firstEventIds->intersect($secondEventIds)->all());
+    }
+
+    /**
+     * An ordinary project of the admin is never taken over.
+     *
+     * The demo project is recognized by a marker that lives in the
+     * database, not by its slug. An admin that has a project whose
+     * slug is the one of the demo keeps its project and its data: the
+     * demo lands in a project of its own.
+     */
+    public function test_it_does_not_touch_an_ordinary_project_of_the_admin_that_uses_the_demo_slug(): void
+    {
+        $user = User::factory()->create();
+        Sanctum::actingAs($user);
+
+        $ordinary = Project::factory()->create([
+            'name' => 'Demo App',
+            'slug' => DemoIssueDataSeeder::PROJECT_SLUG,
+            'user_id' => $user->id,
+        ]);
+        $issue = Issue::factory()->create(['project_id' => $ordinary->id]);
+        $event = ErrorReport::factory()->create(['project_id' => $ordinary->id]);
+
+        $this->postJson('/api/demo-data')->assertStatus(201);
+
+        // The data of the ordinary project is intact: the demo never
+        // wipes a project that it did not create.
+        $this->assertDatabaseHas('issues', ['id' => $issue->id]);
+        $this->assertDatabaseHas('error_reports', ['id' => $event->id]);
+        $this->assertSame(1, Issue::where('project_id', $ordinary->id)->count());
+        $this->assertSame(1, ErrorReport::where('project_id', $ordinary->id)->count());
+
+        // The demo landed in a project of its own, marked as demo.
+        $demo = Project::where('user_id', $user->id)
+            ->where('is_demo', true)
+            ->firstOrFail();
+
+        $this->assertNotSame($ordinary->id, $demo->id);
+        $this->assertSame(7, Issue::where('project_id', $demo->id)->count());
+        $this->assertSame(100, ErrorReport::where('project_id', $demo->id)->count());
+    }
+
+    /**
+     * The demo project is created even when its slug is taken.
+     *
+     * The slug that the demo would use can belong to a project of the
+     * admin. The demo does not take it: it creates its own project
+     * with another slug, and the project that was already there keeps
+     * its data.
+     */
+    public function test_it_creates_its_own_demo_project_when_the_slug_is_taken(): void
+    {
+        $user = User::factory()->create();
+        Sanctum::actingAs($user);
+
+        $taken = Project::factory()->create([
+            'slug' => DemoIssueDataSeeder::PROJECT_SLUG.'-'.$user->id,
+            'user_id' => $user->id,
+        ]);
+        $event = ErrorReport::factory()->create(['project_id' => $taken->id]);
+
+        $this->postJson('/api/demo-data')->assertStatus(201);
+
+        $this->assertDatabaseHas('error_reports', ['id' => $event->id]);
+        $this->assertSame(1, ErrorReport::where('project_id', $taken->id)->count());
+
+        $demo = Project::where('user_id', $user->id)
+            ->where('is_demo', true)
+            ->firstOrFail();
+
+        $this->assertNotSame($taken->slug, $demo->slug);
+        $this->assertSame(100, ErrorReport::where('project_id', $demo->id)->count());
+    }
+
+    /**
+     * The demo never wipes a project that is not marked as demo.
+     *
+     * The wipe is the destructive part of the demo, so the marker is
+     * the condition of it: a project without the marker is refused
+     * before anything is deleted.
+     */
+    public function test_it_refuses_to_seed_a_project_that_is_not_marked_as_demo(): void
+    {
+        $user = User::factory()->create();
+
+        $ordinary = Project::factory()->create(['user_id' => $user->id]);
+        $issue = Issue::factory()->create(['project_id' => $ordinary->id]);
+        $event = ErrorReport::factory()->create(['project_id' => $ordinary->id]);
+
+        try {
+            (new DemoIssueDataSeeder)->seedInto($ordinary);
+
+            $this->fail('The demo seeded a project that is not marked as demo.');
+        } catch (RuntimeException $exception) {
+            $this->assertStringContainsString('demo', $exception->getMessage());
+        }
+
+        $this->assertDatabaseHas('issues', ['id' => $issue->id]);
+        $this->assertDatabaseHas('error_reports', ['id' => $event->id]);
+        $this->assertSame(1, Issue::where('project_id', $ordinary->id)->count());
+        $this->assertSame(1, ErrorReport::where('project_id', $ordinary->id)->count());
+    }
+
+    /**
+     * The marker is internal: the API does not publish it.
+     *
+     * The marker is the condition of the wipe, not a field of the
+     * contract of the project, so the listing of the projects keeps
+     * the shape it had.
+     */
+    public function test_the_demo_project_is_marked_as_demo_and_the_marker_is_not_published(): void
+    {
+        $user = User::factory()->create();
+        Sanctum::actingAs($user);
+
+        $this->postJson('/api/demo-data')->assertStatus(201);
+
+        $demo = Project::where('user_id', $user->id)->firstOrFail();
+
+        $this->assertTrue((bool) $demo->is_demo);
+
+        $projects = $this->getJson('/api/projects');
+
+        $projects->assertStatus(200);
+
+        foreach ($projects->json() as $project) {
+            $this->assertArrayNotHasKey('is_demo', $project);
+        }
     }
 
     public function test_it_refuses_to_seed_in_production(): void

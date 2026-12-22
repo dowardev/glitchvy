@@ -42,6 +42,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 **`dowardev/glitchvy-server`** (Laravel)
 
+- The demo data was recognized by the slug of its project, so it could destroy the data of an ordinary project of the admin that seeded it. The projects carry a marker of demo now, the demo only wipes a project that carries it, and the creation of the demo project survives a race for its slug.
 - The title, the name and the message of an issue were written twice: once when the issue was created and once every time an event arrived, so an event that arrived late could overwrite the metadata of the newest event while the issue still pointed at the newest one. The metadata of the latest event has a single writer now, which only writes it when the event is newer than the one the issue points at.
 - The sandbox of the demo data accepted an in-memory SQLite database, which belongs to the process that writes in it: the command seeded it and announced a demo that was ready, while the application, running in another process, read an empty database. The command refuses a sandbox of the `demo` connection that is not a file now, and the refusal says which connection, which setting and which file to use.
 - The tests of the demo data depended on the environment of the machine that ran them: with `GLITCHVY_DEMO_PASSWORD` defined, the assertions about the default password of the demo admin failed. The tests take the environment out of the way and put it back now, so they say the same thing in every environment.

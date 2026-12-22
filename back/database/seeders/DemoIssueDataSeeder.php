@@ -13,6 +13,7 @@ use App\Support\DemoPasswordSource;
 use App\Support\IngestService;
 use App\Support\IssueResolver;
 use Illuminate\Database\Seeder;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
@@ -58,6 +59,16 @@ class DemoIssueDataSeeder extends Seeder
      * The name of the demo project.
      */
     public const PROJECT_NAME = 'Demo App';
+
+    /**
+     * The number of attempts to create the demo project.
+     *
+     * The check of the slug and the insert are not atomic, so two
+     * concurrent requests can pick the same slug. The insert that
+     * loses the race is retried with another slug, instead of failing
+     * with an error that the caller cannot do anything about.
+     */
+    private const CREATION_ATTEMPTS = 5;
 
     /**
      * The password of the demo admin.
@@ -162,6 +173,17 @@ class DemoIssueDataSeeder extends Seeder
      */
     public function seedInto(Project $project): array
     {
+        // The wipe is the destructive part of the demo, so the marker
+        // is its condition: a project that is not marked as demo is
+        // refused before a single row is deleted. The demo only
+        // destroys the data of a project that it owns.
+        if (! $project->is_demo) {
+            throw new RuntimeException(sprintf(
+                'The project "%s" is not marked as demo, so its data was not touched.',
+                $project->slug,
+            ));
+        }
+
         return DB::transaction(function () use ($project): array {
             $this->wipe($project);
 
@@ -173,53 +195,122 @@ class DemoIssueDataSeeder extends Seeder
      * The demo project of an admin.
      *
      * The demo project is a project of its own: the data of the other
-     * projects of the admin is never touched by the demo. The slug of
-     * the demo project is the plain one when it is free, and one with
-     * the id of the admin when it is not, because the slug is unique in
-     * the whole table.
+     * projects of the admin is never touched by the demo. It is
+     * recognized by the marker that it carries, not by its slug, so an
+     * admin that has a project with the slug of the demo keeps that
+     * project and its data.
      */
     public function projectFor(User $user): Project
     {
-        foreach ($this->slugsFor($user) as $slug) {
-            $project = Project::where('user_id', $user->id)->where('slug', $slug)->first();
+        // The plain slug belongs to the demo account of the command, so
+        // the demo of the admin SPA never takes it.
+        return $this->demoProjectFor($user, [self::PROJECT_SLUG.'-'.$user->id]);
+    }
 
-            if ($project !== null) {
+    /**
+     * The demo project of an admin, marked as demo.
+     *
+     * The project is looked for in this order:
+     *
+     *   1. The project that already carries the marker.
+     *   2. A project that proves that it is a demo project: the event
+     *      ids of the demo are deterministic, so a project that owns
+     *      one of them is a demo project and not an ordinary one. This
+     *      is how the demo projects that were created before the marker
+     *      existed are adopted, without guessing from a name or a slug.
+     *   3. A new project, created with the marker.
+     *
+     * @param  array<int, string>  $candidates
+     */
+    private function demoProjectFor(User $user, array $candidates): Project
+    {
+        $marked = Project::where('user_id', $user->id)
+            ->where('is_demo', true)
+            ->first();
+
+        if ($marked !== null) {
+            return $marked;
+        }
+
+        foreach (Project::where('user_id', $user->id)->get() as $candidate) {
+            if (! $this->ownsDemoEvents($candidate)) {
+                continue;
+            }
+
+            $candidate->is_demo = true;
+            $candidate->save();
+
+            return $candidate;
+        }
+
+        return $this->createDemoProject($user, $candidates);
+    }
+
+    /**
+     * Whether a project proves that it is the demo project.
+     *
+     * The event ids of the demo are deterministic: they are built from
+     * the slug of the project, the shape and the index of the event. A
+     * project that owns one of them was built by the demo, so it is
+     * safe to adopt it.
+     */
+    private function ownsDemoEvents(Project $project): bool
+    {
+        $eventIds = [];
+
+        foreach (self::shapeKeys() as $shapeKey) {
+            $eventIds[] = self::eventIdFor($project->slug, $shapeKey, 0);
+        }
+
+        return ErrorReport::where('project_id', $project->id)
+            ->whereIn('event_id', $eventIds)
+            ->exists();
+    }
+
+    /**
+     * Create the demo project of an admin, marked as demo.
+     *
+     * The slug is free when the insert happens, but it can be taken
+     * between the check and the insert, so the insert that loses that
+     * race is retried with another slug.
+     *
+     * @param  array<int, string>  $candidates
+     */
+    private function createDemoProject(User $user, array $candidates): Project
+    {
+        for ($attempt = 0; $attempt < self::CREATION_ATTEMPTS; $attempt++) {
+            // The first attempts use the slugs that the caller wants,
+            // so the demo project keeps a recognizable slug. The last
+            // ones add a random suffix, so a slug that is taken at the
+            // very last moment does not leave the demo without a
+            // project.
+            $slug = $candidates[$attempt] ?? end($candidates).'-'.Str::lower(Str::random(8));
+
+            if (Project::where('slug', $slug)->exists()) {
+                continue;
+            }
+
+            try {
+                $project = new Project([
+                    'name' => self::PROJECT_NAME,
+                    'slug' => $slug,
+                    'user_id' => $user->id,
+                ]);
+
+                $project->is_demo = true;
+                $project->save();
+
                 return $project;
+            } catch (UniqueConstraintViolationException) {
+                // Lost the race against a concurrent insert that took
+                // this slug: the next attempt tries another one.
             }
         }
 
-        return Project::create([
-            'name' => self::PROJECT_NAME,
-            'slug' => $this->freeSlugFor($user),
-            'user_id' => $user->id,
-        ]);
-    }
-
-    /**
-     * The slugs that the demo project of an admin can have.
-     *
-     * @return array<int, string>
-     */
-    private function slugsFor(User $user): array
-    {
-        return [
-            self::PROJECT_SLUG,
-            self::PROJECT_SLUG.'-'.$user->id,
-        ];
-    }
-
-    /**
-     * A slug that no project uses yet.
-     */
-    private function freeSlugFor(User $user): string
-    {
-        $base = self::PROJECT_SLUG.'-'.$user->id;
-
-        if (! Project::where('slug', $base)->exists()) {
-            return $base;
-        }
-
-        return $base.'-'.Str::lower(Str::random(8));
+        throw new RuntimeException(sprintf(
+            'The demo project of the admin "%s" could not be created, because every slug it can use was taken.',
+            $user->email,
+        ));
     }
 
     /**
@@ -288,7 +379,7 @@ class DemoIssueDataSeeder extends Seeder
         $events = 0;
         $issues = [];
 
-        foreach ($this->shapes() as $shape) {
+        foreach (self::shapes() as $shape) {
             $issue = null;
 
             foreach ($this->eventsOf($project, $shape) as $event) {
@@ -414,16 +505,11 @@ class DemoIssueDataSeeder extends Seeder
      */
     private function project(User $admin): Project
     {
-        $project = Project::where('slug', self::PROJECT_SLUG)->first();
-
-        if ($project !== null) {
-            return $project;
-        }
-
-        return Project::create([
-            'name' => self::PROJECT_NAME,
-            'slug' => self::PROJECT_SLUG,
-            'user_id' => $admin->id,
+        // The plain slug is the one of the demo account, so the
+        // command keeps publishing it.
+        return $this->demoProjectFor($admin, [
+            self::PROJECT_SLUG,
+            self::PROJECT_SLUG.'-'.$admin->id,
         ]);
     }
 
@@ -557,6 +643,16 @@ class DemoIssueDataSeeder extends Seeder
     }
 
     /**
+     * The keys of the shapes of failure of the demo.
+     *
+     * @return array<int, string>
+     */
+    public static function shapeKeys(): array
+    {
+        return array_column(self::shapes(), 'key');
+    }
+
+    /**
      * The shapes of failure of the demo.
      *
      * Every shape is a different problem of a fictional shop, with
@@ -565,7 +661,7 @@ class DemoIssueDataSeeder extends Seeder
      *
      * @return array<int, array<string, mixed>>
      */
-    private function shapes(): array
+    private static function shapes(): array
     {
         return [
             [

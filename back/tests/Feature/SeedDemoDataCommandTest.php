@@ -374,6 +374,57 @@ class SeedDemoDataCommandTest extends TestCase
         }
     }
 
+    /**
+     * The demo project of the command is marked as demo.
+     *
+     * The marker is what makes the wipe of the demo safe, so the
+     * project that the command creates carries it.
+     */
+    public function test_the_demo_project_of_the_command_is_marked_as_demo(): void
+    {
+        $this->seedDemo();
+
+        $project = Project::where('slug', DemoIssueDataSeeder::PROJECT_SLUG)->firstOrFail();
+
+        $this->assertTrue((bool) $project->is_demo);
+    }
+
+    /**
+     * The command does not take over an ordinary project.
+     *
+     * A project of the demo account that is not marked as demo is not
+     * the demo project, so the command keeps its data and seeds the
+     * demo in a project of its own.
+     */
+    public function test_it_does_not_take_over_an_ordinary_project_of_the_demo_account(): void
+    {
+        $admin = User::factory()->create([
+            'email' => DemoIssueDataSeeder::ADMIN_EMAIL,
+        ]);
+        $ordinary = Project::factory()->create([
+            'name' => 'Demo App',
+            'slug' => DemoIssueDataSeeder::PROJECT_SLUG,
+            'user_id' => $admin->id,
+        ]);
+        $event = ErrorReport::factory()->create(['project_id' => $ordinary->id]);
+
+        $exitCode = $this->seedDemo();
+
+        $this->assertSame(0, $exitCode);
+
+        // The data of the ordinary project is intact.
+        $this->assertDatabaseHas('error_reports', ['id' => $event->id]);
+        $this->assertSame(1, ErrorReport::where('project_id', $ordinary->id)->count());
+
+        // The demo landed in a project of its own, marked as demo.
+        $demo = Project::where('user_id', $admin->id)
+            ->where('is_demo', true)
+            ->firstOrFail();
+
+        $this->assertNotSame($ordinary->id, $demo->id);
+        $this->assertSame(100, ErrorReport::where('project_id', $demo->id)->count());
+    }
+
     public function test_it_refuses_to_take_over_a_project_that_uses_the_demo_slug(): void
     {
         $owner = User::factory()->create();
@@ -439,7 +490,7 @@ class SeedDemoDataCommandTest extends TestCase
             'user_id' => $admin->id,
         ]);
 
-        $this->breakTheBuild();
+        $this->breakTheBuild($admin);
 
         $this->runDemoDataAndExpectAFailure();
 
@@ -455,16 +506,25 @@ class SeedDemoDataCommandTest extends TestCase
      * The event id of the demo is deterministic, so the row of
      * another project that already owns it is enough to break the
      * build in the middle of the transaction.
+     *
+     * The event id is built from the slug of the demo project, and the
+     * demo project is not recognized by its slug anymore, so the break
+     * covers every slug that the demo can use: the plain one and the
+     * one that carries the id of the admin.
      */
-    private function breakTheBuild(): void
+    private function breakTheBuild(?User $admin = null): void
     {
-        ErrorReport::factory()->create([
-            'event_id' => DemoIssueDataSeeder::eventIdFor(
-                DemoIssueDataSeeder::PROJECT_SLUG,
-                'type-error',
-                0,
-            ),
-        ]);
+        $slugs = [DemoIssueDataSeeder::PROJECT_SLUG];
+
+        if ($admin !== null) {
+            $slugs[] = DemoIssueDataSeeder::PROJECT_SLUG.'-'.$admin->id;
+        }
+
+        foreach ($slugs as $slug) {
+            ErrorReport::factory()->create([
+                'event_id' => DemoIssueDataSeeder::eventIdFor($slug, 'type-error', 0),
+            ]);
+        }
     }
 
     /**
