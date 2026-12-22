@@ -516,6 +516,45 @@ class SeedDemoDataCommandTest extends TestCase
         $this->assertStringContainsString('--adopt-legacy', Artisan::output());
     }
 
+    // An option without a value is not the same thing as an option
+    // that was not given: the operator asked for the adoption, so the
+    // command refuses instead of seeding another demo project and
+    // reporting success.
+    public function test_it_refuses_an_adoption_option_without_a_value(): void
+    {
+        $exitCode = $this->seedDemo(['--adopt-legacy' => null]);
+
+        $this->assertSame(1, $exitCode);
+        $this->assertStringContainsString('--adopt-legacy', Artisan::output());
+
+        // Nothing was seeded: the refusal happens before any write.
+        $this->assertSame(0, Project::count());
+        $this->assertDatabaseMissing('users', ['email' => DemoIssueDataSeeder::ADMIN_EMAIL]);
+    }
+
+    // A failed adoption leaves the database exactly as it was: the
+    // demo account and the demo project of the failure are not left
+    // behind.
+    public function test_it_leaves_the_database_untouched_when_the_adoption_fails(): void
+    {
+        $owner = User::factory()->create();
+        $ordinary = Project::factory()->create(['name' => 'Ordinary', 'slug' => 'ordinary-app', 'user_id' => $owner->id]);
+        $event = ErrorReport::factory()->create(['project_id' => $ordinary->id]);
+
+        $exitCode = $this->seedDemo(['--adopt-legacy' => 'ordinary-app']);
+
+        $this->assertSame(1, $exitCode);
+
+        // The failure left no trace: the account of the demo, the
+        // project of the demo and its data are not there.
+        $this->assertDatabaseMissing('users', ['email' => DemoIssueDataSeeder::ADMIN_EMAIL]);
+        $this->assertSame(1, User::count());
+        $this->assertSame(1, Project::count());
+        $this->assertSame(1, ErrorReport::count());
+        $this->assertFalse((bool) $ordinary->fresh()->is_demo);
+        $this->assertDatabaseHas('error_reports', ['id' => $event->id]);
+    }
+
     public function test_it_refuses_to_take_over_a_project_that_uses_the_demo_slug(): void
     {
         $owner = User::factory()->create();

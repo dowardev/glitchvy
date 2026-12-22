@@ -52,7 +52,17 @@ class SeedDemoDataCommand extends Command
 
         $adoption = $this->option('adopt-legacy');
 
-        if ($adoption !== null && (! is_string($adoption) || trim($adoption) === '')) {
+        if ($adoption === null) {
+            // An option given without a value is not the same thing
+            // as an option that was not given: the operator asked for
+            // the adoption, so the command refuses instead of seeding
+            // another demo project and reporting success.
+            if ($this->input->hasParameterOption('--adopt-legacy')) {
+                $this->error('The --adopt-legacy option needs the slug of the project to adopt.');
+
+                return self::FAILURE;
+            }
+        } elseif (! is_string($adoption) || trim($adoption) === '') {
             $this->error('The --adopt-legacy option cannot be empty.');
 
             return self::FAILURE;

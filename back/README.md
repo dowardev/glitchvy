@@ -387,7 +387,9 @@ The command refuses to run instead of guessing when something is not a sandbox:
 
 - it does nothing in the `production` environment;
 - it does nothing when the `--password` option is empty;
-- it does nothing when the `--adopt-legacy` option is empty;
+- it does nothing when the `--adopt-legacy` option is empty or is given
+  without a value, because an option that was asked for and cannot be
+  honoured is never ignored in silence;
 - it does nothing when the `--database` option is empty or names a connection
   that does not exist;
 - it does nothing when the slug `demo-app` belongs to a project of another
