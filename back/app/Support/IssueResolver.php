@@ -44,6 +44,10 @@ final class IssueResolver
      * counts an event it does not have, nor an event that belongs to
      * no issue.
      *
+     * It groups the event, counts it, attaches it and counts the user
+     * of the event as affected by the issue. It is the only pipeline
+     * of the product: the backfill runs it too.
+     *
      * It answers null when the issue of the event was deleted: a
      * deleted issue does not take its events back, and the event stays
      * ungrouped instead of feeding a group nobody can see.
@@ -77,28 +81,16 @@ final class IssueResolver
      * not know about them, nor counters that count an event nobody can
      * see.
      *
+     * It is the same pipeline of the live path, with the project of
+     * the event: there is one way to group an event, and the backfill
+     * and the ingest cannot drift apart.
+     *
      * It answers null when the issue of the event was deleted, the
      * same way {@see resolve()} does.
      */
     public function groupAndCount(ErrorReport $report): ?Issue
     {
-        return DB::transaction(function () use ($report) {
-            $project = $report->project;
-
-            $issue = $this->issueFor($project, $report);
-
-            if ($issue === null) {
-                return null;
-            }
-
-            $this->countEvent($issue, $report);
-
-            $this->attach($issue, $report);
-
-            $this->countAffectedUser($issue, $report);
-
-            return $issue->fresh();
-        });
+        return $this->resolve($report->project, $report);
     }
 
     /**
@@ -182,11 +174,11 @@ final class IssueResolver
      * counters back where they belong, with one grouped query and one
      * rebuild per issue that drifted.
      *
-     * It answers how many issues it repaired.
+     * It answers how many issues it rebuilt.
      */
-    public function repairCounters(): int
+    public function rebuildDriftedIssues(): int
     {
-        $repaired = 0;
+        $rebuilt = 0;
 
         foreach ($this->driftedIssueIds() as $issueId) {
             $issue = Issue::find($issueId);
@@ -196,10 +188,10 @@ final class IssueResolver
             }
 
             $this->rebuild($issue);
-            $repaired++;
+            $rebuilt++;
         }
 
-        return $repaired;
+        return $rebuilt;
     }
 
     /**
@@ -215,14 +207,19 @@ final class IssueResolver
      * by identity and not by number of rows, because a pivot that
      * keeps the rows and replaces a user with another one lies too.
      *
+     * A project scopes the detection: the queries only read the
+     * issues of that project, so the work of a scoped run grows with
+     * the project and not with the error history of the instance.
+     *
      * @return array<int, mixed>
      */
-    public function driftedIssueIds(): array
+    public function driftedIssueIds(?Project $project = null): array
     {
         $counterDrift = DB::table('error_reports as events')
             ->join('issues as issues', 'issues.id', '=', 'events.issue_id')
             ->whereNotNull('events.issue_id')
             ->whereNull('issues.deleted_at')
+            ->when($project, fn ($query) => $query->where('issues.project_id', $project->id))
             ->groupBy('events.issue_id', 'issues.event_count', 'issues.users_affected')
             ->havingRaw(
                 'COUNT(*) <> issues.event_count'
@@ -231,7 +228,7 @@ final class IssueResolver
             ->pluck('events.issue_id')
             ->all();
 
-        return array_values(array_unique(array_merge($counterDrift, $this->pivotDriftIssueIds())));
+        return array_values(array_unique(array_merge($counterDrift, $this->pivotDriftIssueIds($project))));
     }
 
     /**
@@ -241,12 +238,15 @@ final class IssueResolver
      * The two queries look for the same drift from both sides: a row
      * of the pivot without an event of that user, and an event of a
      * user without a row of the pivot.
+     *
+     * @return array<int, mixed>
      */
-    private function pivotDriftIssueIds(): array
+    private function pivotDriftIssueIds(?Project $project = null): array
     {
         $rowsWithoutEvent = DB::table('issue_users')
             ->join('issues', 'issues.id', '=', 'issue_users.issue_id')
             ->whereNull('issues.deleted_at')
+            ->when($project, fn ($query) => $query->where('issues.project_id', $project->id))
             ->whereNotExists(function ($query): void {
                 $query->select(DB::raw(1))
                     ->from('error_reports as pivot_events')
@@ -260,6 +260,7 @@ final class IssueResolver
         $usersWithoutRow = DB::table('error_reports as affected_events')
             ->join('issues', 'issues.id', '=', 'affected_events.issue_id')
             ->whereNull('issues.deleted_at')
+            ->when($project, fn ($query) => $query->where('issues.project_id', $project->id))
             ->whereNotNull('affected_events.user_id')
             ->whereNotExists(function ($query): void {
                 $query->select(DB::raw(1))
@@ -529,8 +530,8 @@ final class IssueResolver
         $current = $current ?? 'error';
         $candidate = $candidate ?? 'error';
 
-        $currentWeight = self::LEVEL_WEIGHT[$current] ?? 4;
-        $candidateWeight = self::LEVEL_WEIGHT[$candidate] ?? 4;
+        $currentWeight = self::LEVEL_WEIGHT[$current] ?? self::LEVEL_WEIGHT['error'];
+        $candidateWeight = self::LEVEL_WEIGHT[$candidate] ?? self::LEVEL_WEIGHT['error'];
 
         return $candidateWeight > $currentWeight ? $candidate : $current;
     }

@@ -13,6 +13,14 @@ use Illuminate\Console\Command;
 class BackfillIssuesCommand extends Command
 {
     /**
+     * What a rebuild really rewrites.
+     *
+     * The repair of a drifted issue does not only put the counters
+     * back: it rebuilds the issue from its events.
+     */
+    private const REBUILD_SCOPE = 'the level, the title, the error fields, the latest event, the timestamps and the affected users';
+
+    /**
      * The name and signature of the console command.
      *
      * @var string
@@ -51,7 +59,7 @@ class BackfillIssuesCommand extends Command
         // The drift of the counters is detected before anything is
         // written: the dry run reads it to tell the operator what it
         // would repair, without repairing anything.
-        $drifted = $this->driftedIssueIds($resolver, $project);
+        $drifted = $resolver->driftedIssueIds($project);
 
         $query = ErrorReport::query()
             ->whereNull('issue_id')
@@ -67,7 +75,7 @@ class BackfillIssuesCommand extends Command
             }
 
             if (count($drifted) > 0) {
-                $this->warn('Dry run: would repair the counters of '.count($drifted).' issue(s).');
+                $this->warn('Dry run: would rebuild '.count($drifted).' issue(s): '.self::REBUILD_SCOPE.'.');
             }
 
             return Command::SUCCESS;
@@ -81,14 +89,14 @@ class BackfillIssuesCommand extends Command
         // A run with --project repairs the counters of that project
         // only: the drift of the other projects is not its business.
         $repaired = $project === null
-            ? $resolver->repairCounters()
-            : $this->repairCounters($resolver, $drifted);
+            ? $resolver->rebuildDriftedIssues()
+            : $this->rebuildIssues($resolver, array_values($drifted));
 
         if ($total === 0) {
             $this->info('No error reports to group.');
 
             if ($repaired > 0) {
-                $this->info("Repaired the counters of {$repaired} issue(s).");
+                $this->info("Rebuilt {$repaired} issue(s): ".self::REBUILD_SCOPE.'.');
             }
 
             return Command::SUCCESS;
@@ -126,17 +134,17 @@ class BackfillIssuesCommand extends Command
             // The counters of the issues of the chunk are rebuilt at
             // the end of the chunk, so the issues that are already
             // done are exact while the rest of the run continues.
-            $this->rebuildIssues($resolver, $chunk);
+            $this->rebuildIssues($resolver, array_keys($chunk));
         });
 
         // The counters of every touched issue are rebuilt at the end
         // of the run: the last state of the command is the truth.
-        $this->rebuildIssues($resolver, $touched);
+        $this->rebuildIssues($resolver, array_keys($touched));
 
         $this->info("Grouped {$grouped} error report(s) into ".count($touched).' issue(s).');
 
         if ($repaired > 0) {
-            $this->info("Repaired the counters of {$repaired} issue(s).");
+            $this->info("Rebuilt {$repaired} issue(s): ".self::REBUILD_SCOPE.'.');
         }
 
         if ($skipped > 0) {
@@ -172,36 +180,17 @@ class BackfillIssuesCommand extends Command
     }
 
     /**
-     * The issues of the project whose counters do not match their
-     * events.
+     * Rebuild the given issues and answer how many were rebuilt.
      *
-     * The drift of the other projects is neither reported nor
-     * repaired: a run with --project only touches that project.
-     *
-     * @return array<int, mixed>
-     */
-    private function driftedIssueIds(IssueResolver $resolver, ?Project $project): array
-    {
-        $ids = $resolver->driftedIssueIds();
-
-        if ($project === null) {
-            return $ids;
-        }
-
-        return Issue::whereIn('id', $ids)
-            ->where('project_id', $project->id)
-            ->pluck('id')
-            ->all();
-    }
-
-    /**
-     * Repair the counters of the given issues.
+     * The rebuild is not only a repair of the counters: it rewrites
+     * the level, the title, the error fields, the latest event, the
+     * timestamps and the affected users of the issue.
      *
      * @param  array<int, mixed>  $issueIds
      */
-    private function repairCounters(IssueResolver $resolver, array $issueIds): int
+    private function rebuildIssues(IssueResolver $resolver, array $issueIds): int
     {
-        $repaired = 0;
+        $rebuilt = 0;
 
         foreach ($issueIds as $issueId) {
             $issue = Issue::find($issueId);
@@ -211,26 +200,10 @@ class BackfillIssuesCommand extends Command
             }
 
             $resolver->rebuild($issue);
-            $repaired++;
+            $rebuilt++;
         }
 
-        return $repaired;
-    }
-
-    /**
-     * Rebuild the counters of the given issues.
-     *
-     * @param  array<int, true>  $issueIds
-     */
-    private function rebuildIssues(IssueResolver $resolver, array $issueIds): void
-    {
-        foreach (array_keys($issueIds) as $issueId) {
-            $issue = Issue::find($issueId);
-
-            if ($issue !== null) {
-                $resolver->rebuild($issue);
-            }
-        }
+        return $rebuilt;
     }
 
     /**
