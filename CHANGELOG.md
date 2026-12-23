@@ -26,6 +26,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - The admin session lives in an httpOnly cookie instead of a token kept in `localStorage`, and the SPA restores it when it boots. Detail: `front/CHANGELOG.md`.
+- The queue of the SDK changed shape: `flush()` drains the queue without deleting it and the internal `flushQueue()` now reports `{ sent, requeued, dropped }` and claims the events it delivers instead of reserving them on the read (`peekAll()` is gone). Detail: `packages/sdk/CHANGELOG.md`.
 
 ### Security
 
@@ -40,6 +41,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The ingest tells the truth about the conflicts: an event id that belongs to another project answers `409` instead of `404`, the backfill repairs only the project it was asked about, its dry run writes nothing, and the events that already existed are grouped with an idempotent command. Detail: `back/CHANGELOG.md`.
 - The deploy pipeline refuses an empty or invalid private key with an explicit message, instead of failing later with an opaque key error. Detail: `back/CHANGELOG.md`.
 - The SDK no longer loses the events that a crash left in the queue, does not retry forever a payload that the backend rejected for good, and does not deliver the same event twice when two flushes overlap. Detail: `packages/sdk/CHANGELOG.md`.
+- The masking of the SDK became exact: the credential headers of a consumer (`cookie`, `authorization`, `set-cookie`, `x-api-key`, `x-csrf-token`) are scrubbed wherever they appear in the payload, only credential-shaped bearer runs are redacted (an alphabetic run of eight characters or more counts as one), and the closing delimiters are set apart before the shape is judged, so the ordinary prose is no longer mangled and a short token is still masked. Detail: `packages/sdk/CHANGELOG.md`.
 - The admin SPA keeps the issues it had loaded when a request fails, shows the last status the admin asked for when two changes of the same issue overlap, and asks again for the page that failed when the retry is pressed. Detail: `front/CHANGELOG.md`.
 
 ## [0.2.0] - 2026-11-08
