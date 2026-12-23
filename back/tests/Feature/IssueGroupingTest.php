@@ -511,7 +511,7 @@ class IssueGroupingTest extends \Tests\TestCase
         $this->assertSame(0, Issue::first()->users_affected);
     }
 
-    public function test_the_dry_run_reports_the_counters_it_would_repair(): void
+    public function test_the_dry_run_reports_the_issues_it_would_rebuild(): void
     {
         $project = Project::factory()->create();
 
@@ -527,8 +527,184 @@ class IssueGroupingTest extends \Tests\TestCase
         DB::table('issues')->update(['event_count' => 0]);
 
         $this->artisan('glitchvy:backfill-issues', ['--dry-run' => true])
-            ->expectsOutputToContain('would repair the counters of 1 issue(s)')
+            ->expectsOutputToContain('would rebuild 1 issue(s)')
             ->assertSuccessful();
+    }
+
+    /**
+     * The drift detection of a project must not read the history of
+     * the other projects: the work of a scoped run has to grow with
+     * the project it was asked for, not with the error history of the
+     * whole instance.
+     */
+    public function test_the_drift_detection_of_a_project_does_not_read_the_issues_of_the_other_projects(): void
+    {
+        $project = Project::factory()->create();
+        $other = Project::factory()->create();
+
+        ErrorReport::factory()->count(2)->create([
+            'project_id' => $project->id,
+            'error_name' => 'TypeError',
+            'error_message' => 'must be of type int',
+            'error_stack' => self::STACK,
+        ]);
+
+        ErrorReport::factory()->count(2)->create([
+            'project_id' => $other->id,
+            'error_name' => 'TypeError',
+            'error_message' => 'must be of type int',
+            'error_stack' => self::STACK,
+        ]);
+
+        $this->artisan('glitchvy:backfill-issues')->assertSuccessful();
+
+        // The counters of every issue are wrong: an interrupted run
+        // left them behind.
+        DB::table('issues')->update(['event_count' => 0, 'users_affected' => 0]);
+
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+
+        $this->artisan('glitchvy:backfill-issues', ['--project' => $project->id])->assertSuccessful();
+
+        $log = DB::getQueryLog();
+        DB::disableQueryLog();
+
+        // The queries of the drift detection are the ones that join
+        // the issues with their events.
+        $driftQueries = array_values(array_filter(
+            $log,
+            fn (array $entry): bool => (bool) preg_match('/join ["`]issues["`]/', $entry['query']),
+        ));
+
+        $this->assertNotEmpty($driftQueries, 'The drift detection has to run its own queries.');
+
+        foreach ($driftQueries as $entry) {
+            $this->assertStringContainsString(
+                'project_id',
+                $entry['query'],
+                'The drift detection of a scoped run has to be scoped to the project.',
+            );
+
+            $this->assertContains(
+                (int) $project->id,
+                $entry['bindings'],
+                'The scope of the drift detection has to be the selected project.',
+            );
+        }
+    }
+
+    /**
+     * The command says what it really rebuilds: the repair does not
+     * only touch the counters of an issue, it rewrites the level, the
+     * title, the error fields, the latest event, the timestamps and
+     * the affected users.
+     */
+    public function test_the_repair_reports_the_whole_scope_of_the_rebuild(): void
+    {
+        $project = Project::factory()->create();
+
+        ErrorReport::factory()->create([
+            'project_id' => $project->id,
+            'error_name' => 'TypeError',
+            'error_message' => 'must be of type int',
+            'error_stack' => self::STACK,
+        ]);
+
+        $this->artisan('glitchvy:backfill-issues')->assertSuccessful();
+
+        DB::table('issues')->update(['event_count' => 0]);
+
+        $this->artisan('glitchvy:backfill-issues', ['--dry-run' => true])
+            ->expectsOutputToContain('would rebuild 1 issue(s): the level, the title, the error fields, the latest event, the timestamps and the affected users.')
+            ->assertSuccessful();
+
+        $this->artisan('glitchvy:backfill-issues')
+            ->expectsOutputToContain('Rebuilt 1 issue(s): the level, the title, the error fields, the latest event, the timestamps and the affected users.')
+            ->assertSuccessful();
+    }
+
+    /**
+     * The live path and the backfill path are the same pipeline: an
+     * issue grouped by one and by the other has to end in the same
+     * state.
+     */
+    public function test_the_live_path_and_the_backfill_path_leave_the_issue_in_the_same_state(): void
+    {
+        $live = Project::factory()->create();
+        $backfilled = Project::factory()->create();
+
+        $liveReport = ErrorReport::factory()->create([
+            'project_id' => $live->id,
+            'error_name' => 'TypeError',
+            'error_message' => 'must be of type int',
+            'error_stack' => self::STACK,
+            'level' => 'error',
+            'user_id' => 42,
+        ]);
+
+        $backfilledReport = ErrorReport::factory()->create([
+            'project_id' => $backfilled->id,
+            'error_name' => 'TypeError',
+            'error_message' => 'must be of type int',
+            'error_stack' => self::STACK,
+            'level' => 'error',
+            'user_id' => 42,
+        ]);
+
+        $liveIssue = (new IssueResolver())->resolve($live, $liveReport);
+        $backfilledIssue = (new IssueResolver())->groupAndCount($backfilledReport);
+
+        $this->assertNotNull($liveIssue);
+        $this->assertNotNull($backfilledIssue);
+
+        $this->assertSame($liveIssue->event_count, $backfilledIssue->event_count);
+        $this->assertSame($liveIssue->users_affected, $backfilledIssue->users_affected);
+        $this->assertSame($liveIssue->level, $backfilledIssue->level);
+        $this->assertSame($liveIssue->title, $backfilledIssue->title);
+        $this->assertSame($liveIssue->error_name, $backfilledIssue->error_name);
+        $this->assertSame($liveIssue->error_message, $backfilledIssue->error_message);
+
+        // Each issue points at its own event.
+        $this->assertSame($liveReport->id, $liveIssue->last_error_report_id);
+        $this->assertSame($backfilledReport->id, $backfilledIssue->last_error_report_id);
+    }
+
+    /**
+     * The live path and the rebuild path read the same mapping of
+     * severities: the level of an issue is the most severe level of
+     * its events, and it stays that way after a rebuild.
+     */
+    public function test_the_live_path_and_the_rebuild_path_agree_on_the_level_of_an_issue(): void
+    {
+        $project = Project::factory()->create();
+
+        $warning = ErrorReport::factory()->create([
+            'project_id' => $project->id,
+            'error_name' => 'TypeError',
+            'error_message' => 'must be of type int',
+            'error_stack' => self::STACK,
+            'level' => 'warning',
+        ]);
+
+        $critical = ErrorReport::factory()->create([
+            'project_id' => $project->id,
+            'error_name' => 'TypeError',
+            'error_message' => 'must be of type int',
+            'error_stack' => self::STACK,
+            'level' => 'critical',
+        ]);
+
+        $resolver = new IssueResolver();
+
+        $resolver->resolve($project, $warning);
+        $issue = $resolver->resolve($project, $critical);
+
+        $this->assertSame('critical', $issue->level);
+
+        $resolver->rebuild($issue);
+
+        $this->assertSame('critical', $issue->fresh()->level);
     }
 
     public function test_the_backfill_does_not_print_the_control_sequences_of_the_project_option(): void
@@ -813,7 +989,7 @@ class IssueGroupingTest extends \Tests\TestCase
             '--project' => (string) $first->id,
             '--dry-run' => true,
         ])
-            ->expectsOutputToContain('would repair the counters of 1 issue(s)')
+            ->expectsOutputToContain('would rebuild 1 issue(s)')
             ->assertSuccessful();
     }
 

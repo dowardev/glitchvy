@@ -277,7 +277,7 @@ php artisan glitchvy:prune
 # Group the existing error reports into issues (idempotent)
 php artisan glitchvy:backfill-issues
 
-# Only the events of one project (dry run)
+# Only one project: its events and the drift of its issues (dry run)
 php artisan glitchvy:backfill-issues --project=my-app --dry-run
 
 # Seed a demo project with grouped error data (local sandbox)
