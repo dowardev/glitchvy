@@ -7,6 +7,14 @@
       <ion-toolbar>
         <ion-title>Proyectos</ion-title>
         <ion-buttons slot="end">
+          <ion-button
+            v-if="isDev"
+            data-testid="seed-demo-data"
+            :disabled="seeding"
+            @click="seedDemoData"
+          >
+            <ion-icon slot="icon-only" :icon="flaskOutline" />
+          </ion-button>
           <ion-button @click="openCreateModal">
             <ion-icon slot="icon-only" :icon="addOutline" />
           </ion-button>
@@ -96,8 +104,9 @@ import {
   IonToolbar,
 } from '@ionic/vue';
 import { onMounted, ref } from 'vue';
-import { useIonRouter } from '@ionic/vue';
-import { addOutline, alertCircleOutline, folderOutline, logOutOutline } from 'ionicons/icons';
+import { useIonRouter, toastController } from '@ionic/vue';
+import { addOutline, alertCircleOutline, flaskOutline, folderOutline, logOutOutline } from 'ionicons/icons';
+import { api } from '@/api/client';
 import { useAuthStore } from '@/stores/auth';
 import { useProjectsStore } from '@/stores/projects';
 import ProjectCreateModal from '@/components/ProjectCreateModal.vue';
@@ -106,6 +115,11 @@ const ionRouter = useIonRouter();
 const projectsStore = useProjectsStore();
 const authStore = useAuthStore();
 const createModalRef = ref<InstanceType<typeof ProjectCreateModal> | null>(null);
+const seeding = ref(false);
+
+// The demo data is a development aid: the button only exists while the
+// SPA runs in development, so a deployment never shows it.
+const isDev = import.meta.env.DEV;
 
 onMounted(() => {
   loadProjects();
@@ -131,6 +145,47 @@ async function onProjectCreated(projectId: number): Promise<void> {
 async function handleLogout(): Promise<void> {
   await authStore.logout();
   ionRouter.push('/login');
+}
+
+/**
+ * Seed the demo data of the admin that is logged in.
+ *
+ * The data is seeded by the API in a project of its own, through the
+ * same ingest of the SDK, so the demo shows real grouped issues and not
+ * a fake list.
+ */
+async function seedDemoData(): Promise<void> {
+  if (seeding.value) return;
+
+  seeding.value = true;
+
+  try {
+    const result = await api.seedDemoData();
+
+    await loadProjects();
+
+    const toast = await toastController.create({
+      message: `Datos de prueba listos: ${result.issues} issues y ${result.events} eventos en ${result.project.name}`,
+      duration: 3000,
+      position: 'bottom',
+      color: 'success',
+    });
+
+    await toast.present();
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'No se pudieron crear los datos de prueba';
+
+    const toast = await toastController.create({
+      message,
+      duration: 3000,
+      position: 'bottom',
+      color: 'danger',
+    });
+
+    await toast.present();
+  } finally {
+    seeding.value = false;
+  }
 }
 
 function formatDate(dateStr: string): string {

@@ -70,6 +70,15 @@ class RouteContractTest extends TestCase
                     'Illuminate\\Routing\\Middleware\\SubstituteBindings',
                 ],
             ],
+            'demo-data.store' => [
+                'methods' => ['POST'],
+                'uri' => 'api/demo-data',
+                'middleware' => [
+                    'Laravel\\Sanctum\\Http\\Middleware\\EnsureFrontendRequestsAreStateful',
+                    'Illuminate\\Auth\\Middleware\\Authenticate:sanctum',
+                    'Illuminate\\Routing\\Middleware\\SubstituteBindings',
+                ],
+            ],
             'glitchvy.csrf-cookie' => [
                 'methods' => ['GET'],
                 'uri' => 'api/glitchvy/csrf-cookie',
@@ -112,6 +121,33 @@ class RouteContractTest extends TestCase
                 'middleware' => [
                     'App\\Http\\Middleware\\AuthenticateProjectApiKey',
                     'Illuminate\\Routing\\Middleware\\ThrottleRequests:glitchvy-ingest',
+                    'Illuminate\\Routing\\Middleware\\SubstituteBindings',
+                ],
+            ],
+            'glitchvy.issues.index' => [
+                'methods' => ['GET'],
+                'uri' => 'api/glitchvy/issues',
+                'middleware' => [
+                    'Laravel\\Sanctum\\Http\\Middleware\\EnsureFrontendRequestsAreStateful',
+                    'Illuminate\\Auth\\Middleware\\Authenticate:sanctum',
+                    'Illuminate\\Routing\\Middleware\\SubstituteBindings',
+                ],
+            ],
+            'glitchvy.issues.show' => [
+                'methods' => ['GET'],
+                'uri' => 'api/glitchvy/issues/{id}',
+                'middleware' => [
+                    'Laravel\\Sanctum\\Http\\Middleware\\EnsureFrontendRequestsAreStateful',
+                    'Illuminate\\Auth\\Middleware\\Authenticate:sanctum',
+                    'Illuminate\\Routing\\Middleware\\SubstituteBindings',
+                ],
+            ],
+            'glitchvy.issues.status' => [
+                'methods' => ['PATCH'],
+                'uri' => 'api/glitchvy/issues/{id}/status',
+                'middleware' => [
+                    'Laravel\\Sanctum\\Http\\Middleware\\EnsureFrontendRequestsAreStateful',
+                    'Illuminate\\Auth\\Middleware\\Authenticate:sanctum',
                     'Illuminate\\Routing\\Middleware\\SubstituteBindings',
                 ],
             ],

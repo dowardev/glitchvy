@@ -6,6 +6,7 @@ Sentry-like error reporting SaaS server built with Laravel 13+. Multi-tenant, AP
 
 - **Multi-tenant**: Projects isolated by API keys
 - **Error ingestion**: REST API for error reports with rich metadata
+- **Issue grouping**: The events are grouped into issues on the server, with a fingerprint that survives a deploy, so the triage happens on problems and not on a stream of events
 - **Screenshot support**: Upload and serve error screenshots
 - **Admin API**: Sanctum-authenticated endpoints for project/key/error management
 - **CLI commands**: Project creation, API key generation, error pruning
@@ -178,6 +179,9 @@ sends a first-party origin can revoke its token instead of getting a `419`.
 | `GET` | `/api/glitchvy/errors/{id}` | Show error with screenshots |
 | `PATCH` | `/api/glitchvy/errors/{id}/status` | Update status (open/in_progress/resolved/ignored) |
 | `GET` | `/api/glitchvy/errors/{id}/screenshot` | Download screenshot |
+| `GET` | `/api/glitchvy/issues` | List issues (cursor paginated, filterable, sortable) |
+| `GET` | `/api/glitchvy/issues/{id}` | Show an issue with its latest events |
+| `PATCH` | `/api/glitchvy/issues/{id}/status` | Update the status of an issue (open/in_progress/resolved/ignored/archived) |
 | `GET` | `/api/projects` | List the projects of the authenticated admin |
 | `POST` | `/api/projects` | Create project (owned by the authenticated admin) |
 | `GET` | `/api/projects/{id}/api-keys` | List the API keys of a project |
@@ -185,6 +189,16 @@ sends a first-party origin can revoke its token instead of getting a `419`.
 | `POST` | `/api/auth/login` | Login (session for a browser, token for an API client) |
 | `POST` | `/api/auth/logout` | End the session or revoke the current token |
 | `GET` | `/api/auth/me` | Current user |
+| `POST` | `/api/demo-data` | Seed the demo data of the authenticated admin (development only) |
+
+**Demo data for the SPA:** `POST /api/demo-data` seeds a demo project of the
+authenticated admin with 100 events of 7 failures grouped into 7 issues, and
+answers `201` with the project and the counters. The events travel the real
+ingest, so the demo shows the grouping that the product really does, and
+seeding it twice does not duplicate anything. The endpoint refuses the
+production environment (`403`) unless `GLITCHVY_DEMO_DATA_ENABLED=true` turns
+it on explicitly. The button of the admin SPA that calls it only exists in the
+development build.
 
 `POST /api/auth/login` is rate limited per IP and email
 (`GLITCHVY_LOGIN_RATE_LIMIT`): past the budget it answers `429`.
@@ -203,9 +217,45 @@ listing holds only the reports of the projects the authenticated admin owns
 `404`, not a `403`, on the detail, the status update and the screenshot
 download.
 
+**Issue ownership:** the issue endpoints follow the same rule. An issue belongs
+to a project, so an issue of a project of another admin is a `404` on the list
+(it is simply not in it), on the detail and on the status update.
+
 **Query parameters for `/api/glitchvy/errors`:**
 - `environment`, `status`, `level`, `project_id`, `search`, `per_page` (`limit`
   is accepted as an alias)
+
+**Issue grouping:** every ingested event is resolved into an issue, inside the
+same transaction that writes the event. The key of the group is a fingerprint
+computed on the server from the error type and the normalized top frames of the
+stack trace: it survives a deploy (no line numbers, no timestamps, no addresses)
+and it does not depend on the client, so a consumer that does not use the SDK
+gets the same groups. An issue holds the number of events, the number of
+affected users (counted exactly, through a pivot of the distinct users), the
+level of the most severe event and the first and the last time it was seen.
+
+The events that already existed are grouped with:
+
+```bash
+php artisan glitchvy:backfill-issues
+```
+
+The command is idempotent: it rebuilds the counters of the issues it touches,
+so running it twice does not count the same event twice. It accepts `--project`
+to group the events of one project only (by id, by name or by slug) and
+`--dry-run` to see what it would do. The repair of the drifted counters follows
+the same scope: a run with `--project` repairs the issues of that project only,
+and its dry run reports only their drift. A numeric `--project` selects the project
+with that id first, so a project whose name or slug is a number never shadows
+it; when no project has that id, the value is matched as a name or a slug. The
+dry run is a preview: it writes
+nothing, and it reports the counters it would repair. A project that does not
+exist is an error: the command stops and says so, instead of grouping nothing and
+reporting success.
+
+**Query parameters for `/api/glitchvy/issues`:**
+- `status`, `level`, `project_id`, `search`, `per_page`, and `sort` (`count`,
+  `users_affected`, `first_seen_at` or `last_seen_at`, which is the default)
 
 ## CLI Commands
 
@@ -223,7 +273,131 @@ php artisan glitchvy:prune --days=30 --dry-run
 
 # Actually prune (defaults to GLITCHVY_RETENTION_DAYS)
 php artisan glitchvy:prune
+
+# Group the existing error reports into issues (idempotent)
+php artisan glitchvy:backfill-issues
+
+# Only the events of one project (dry run)
+php artisan glitchvy:backfill-issues --project=my-app --dry-run
+
+# Seed a demo project with grouped error data (local sandbox)
+php artisan glitchvy:demo-data
+
+# With another password for the demo admin
+php artisan glitchvy:demo-data --password=mi-clave
+
+# Seed another connection on purpose (the default is the sandbox)
+php artisan glitchvy:demo-data --database=sqlite
+
+# Adopt the demo project of the versions before the marker (only when you name it)
+php artisan glitchvy:demo-data --adopt-legacy=demo-app
 ```
+
+**Demo data:** `glitchvy:demo-data` seeds a sandbox project (`demo-app`) with
+100 events of 7 different failures, grouped into 7 issues, and the admin that
+owns it, so the SPA has something real to show. The login is
+`demo@glitchvy.test` / `demo1234`; the password can be changed with
+`--password` or with the `GLITCHVY_DEMO_PASSWORD` environment variable, and the
+command says so when the published default is the one in use. The password is
+never printed: it is read from the option, from the environment or from the
+default, in that order. The final report names the account and where its
+password comes from, and it publishes the password itself never.
+
+The sandbox has to be a file: an in-memory database belongs to the process
+that writes in it, so the application, which runs in another process, would
+read an empty database. The command refuses a sandbox of the `demo` connection
+that is not a file instead of announcing a demo that nobody can see, and the
+message says which connection, which setting and which file to use. A
+connection whose SQLite path is empty is refused the same way, whichever
+connection it is, because an empty path is not a file either and the driver
+cannot open it. Another connection seeded on purpose with
+`--database=<connection>` keeps working; if its database belongs to a single
+process, the command warns about it.
+
+**The demo lives in its own sandbox.** By default the command writes in the
+`demo` connection, a SQLite file of its own (`back/database/demo.sqlite`), and
+never in the database that the application uses. The first run creates the file
+and its schema. To see the demo in the SPA:
+
+```bash
+cd back
+php artisan glitchvy:demo-data
+DB_CONNECTION=demo php artisan serve --port=8000
+
+# in another terminal
+cd front && pnpm dev
+```
+
+`DB_CONNECTION=demo` makes the API read the sandbox file
+(`back/database/demo.sqlite`). `DB_CONNECTION=sqlite DB_DATABASE=$(pwd)/database/demo.sqlite`
+does the same by hand.
+
+**If the app you open is empty, the API is reading another database.** The
+demo is seeded in its own sandbox on purpose, so the database that the
+application uses by default (`back/database/database.sqlite`) has no demo data
+at all. There are two ways to see the demo, and both are one command:
+
+```bash
+# (a) run the API against the sandbox; the app shows the demo as it is
+cd back
+DB_CONNECTION=demo php artisan serve --port=8000
+
+# (b) seed the demo in the database that the app already uses
+cd back
+php artisan migrate                       # the app needs the schema of #34
+php artisan glitchvy:demo-data --database=mysql   # the connection of your app
+```
+
+Option (b) adds the demo account, the `demo-app` project, its 7 issues and its
+100 events to the database of the application, next to whatever it already
+holds; the command only rewrites the rows of the demo project, so it can be
+run again without duplicating anything.
+
+The connection name is the one of your application, not always `sqlite`: with
+MySQL it is `mysql`, and `php artisan db:show` says which connection and which
+database are in use. That database also needs the schema of this feature, so
+run `php artisan migrate` before seeding it.
+
+The SPA proxies the API to `http://localhost:8000` by default, so it shows the
+demo project, its 7 issues and its 100 events without any further setting. Use
+`--database=<connection>` to seed another connection on purpose.
+
+The command only rewrites the rows of the demo project, so it can be run as many
+times as needed without duplicating the data, and it never touches the data of
+another project.
+
+**The demo of the versions before the marker is adopted only when you name it.**
+A demo project that was created before the marker existed (`projects.is_demo`)
+is recognized by the data it owns, and that data can be forged by anybody who
+can ingest an event, so the command never adopts a project on its own: it would
+risk adopting an ordinary project and rebuilding it, which destroys its data.
+When the demo of an old installation has to be migrated, name it explicitly:
+
+```bash
+php artisan glitchvy:demo-data --adopt-legacy=demo-app
+```
+
+The command adopts that project only when it owns the whole data of the demo,
+and it refuses (with a message that says so, and without touching anything)
+when the named project does not exist or does not own it. Without the option,
+the demo lands in a project of its own, and the project of the old installation
+keeps its data.
+
+The command refuses to run instead of guessing when something is not a sandbox:
+
+- it does nothing in the `production` environment;
+- it does nothing when the `--password` option is empty;
+- it does nothing when the `--adopt-legacy` option is empty or is given
+  without a value, because an option that was asked for and cannot be
+  honoured is never ignored in silence;
+- it does nothing when the `--database` option is empty or names a connection
+  that does not exist;
+- it does nothing when the slug `demo-app` belongs to a project of another
+  owner, or when the account `demo@glitchvy.test` exists without owning the
+  demo project, because the rebuild would destroy data that is not the demo one;
+- the account, the project, the wipe and the rebuild happen in one
+  transaction, so a failure leaves the database as it was: no half built demo
+  project, no demo account and no changed password.
 
 The prune command is scheduled daily (`Schedule::command('glitchvy:prune')->daily()`),
 so run `php artisan schedule:work` on the server.

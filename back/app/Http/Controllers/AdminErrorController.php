@@ -61,7 +61,7 @@ class AdminErrorController extends Controller
      */
     public function show(Request $request, int $id)
     {
-        $errorReport = ErrorReport::with(['project', 'screenshots'])
+        $errorReport = ErrorReport::with(['project', 'screenshots', 'issue'])
             ->visibleTo($request->user())
             ->findOrFail($id);
 

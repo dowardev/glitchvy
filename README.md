@@ -77,6 +77,20 @@ php artisan serve  # → http://127.0.0.1:8000
 
 The seeder creates an initial admin user (`admin@glitchvy.app`) and prints a random password to stdout. Log in via the front, or use the API directly.
 
+**No demo data in this database.** The demo lives in its own sandbox, so a
+freshly migrated database shows empty lists. To see a populated app:
+
+```bash
+cd back
+php artisan glitchvy:demo-data            # seeds the demo sandbox
+DB_CONNECTION=demo php artisan serve --port=8000   # API reads the sandbox
+```
+
+or seed the demo in the database the app already uses with
+`php artisan migrate` and `php artisan glitchvy:demo-data --database=<your
+connection>` (`mysql`, `sqlite`, ...; `php artisan db:show` says which one is
+in use). See `back/README.md` for the details.
+
 ```bash
 curl -X POST http://127.0.0.1:8000/api/auth/login \
   -H "Content-Type: application/json" \

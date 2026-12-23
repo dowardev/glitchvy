@@ -38,6 +38,13 @@ class ErrorReportResource extends JsonResource
             'message' => $r->error_message,
             'type' => $r->error_type,
             'status' => $r->status,
+            'issue_id' => $r->issue_id,
+            // The status of the group the event belongs to. It is only
+            // there when the relation was loaded (the detail endpoint);
+            // the list leaves it null instead of running a query per row.
+            'issue_status' => $r->relationLoaded('issue') && $r->issue
+                ? $r->issue->status
+                : null,
             'count' => 1,
             'first_seen_at' => optional($r->created_at)?->toIso8601String(),
             'last_seen_at' => optional($r->updated_at)?->toIso8601String(),

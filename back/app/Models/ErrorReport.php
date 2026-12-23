@@ -36,6 +36,7 @@ use Illuminate\Database\Eloquent\SoftDeletes;
     'user_payload',
     'breadcrumbs',
     'status',
+    'issue_id',
 ])]
 class ErrorReport extends Model
 {
@@ -101,4 +102,15 @@ class ErrorReport extends Model
     {
         return $this->hasMany(ErrorScreenshot::class);
     }
-};
+
+    /**
+     * Get the issue the error report belongs to.
+     *
+     * The issue is the group the event belongs to; the triage happens
+     * on the issue, not on the event.
+     */
+    public function issue(): BelongsTo
+    {
+        return $this->belongsTo(Issue::class);
+    }
+}
