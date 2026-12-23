@@ -113,6 +113,41 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The documented environment variables (`GLITCHVY_RETENTION_DAYS`, `GLITCHVY_STORAGE_DISK`, `GLITCHVY_RATE_LIMIT`) were read by no code, and the one variable that existed (`GLITCHVY_SCREENSHOT_DISK`) was undocumented.
 - The error list ignored the page size the SPA asked for: the SPA sent `limit` and the API read `per_page`, so the list was always 20 rows. The API reads `per_page` now and still accepts `limit` as an alias.
 
+## [0.1.0] - 2026-10-27
+
+> First release of the server, part of the first release of the monorepo, tracked in
+> [LBDS-301](https://linear.app/dowardev/issue/LBDS-301/build-glitchvy-error-reporter-3-packages-sdk-laravel-sdk-admin-spa).
+
+### Added
+
+- **`dowardev/glitchvy-server`** (Laravel 13+ standalone multi-tenant SaaS) — `back/`
+  - Multi-tenant: `projects`, `api_keys` (hashed), `users` (admin via Sanctum), `error_reports` (with `project_id` FK), `error_screenshots`
+  - Endpoints: SDK auth (Bearer per-project API key) for ingestion; Sanctum token for admin
+  - Events: `Glitchvy\Events\ErrorReported`
+  - Commands: `glitchvy:create-project`, `glitchvy:create-api-key`, `glitchvy:create-admin`, `glitchvy:prune --days=N [--dry-run]`
+
+### Changed
+
+- The error status workflow is `open` → `in_progress` → `resolved`, with `ignored`. The earlier Sentry-style `triaged` / `closed` values are gone from the schema, the model and the API.
+
+### Fixed
+
+- API key authentication checks every key sharing the queried prefix, and `api_keys.key_prefix` is now unique, so two colliding keys can no longer make one of them unusable.
+
+- Ingesting the same `event_id` twice is deduplicated instead of crashing, and `event_reports.event_id` can no longer be null.
+
+- Creating a project no longer fails with a 500 when two requests race for the same name.
+
+### Security
+
+- Per-project API key (hashed in storage) for SDK → server ingestion
+
+- Sanctum token for admin auth
+
+- Screenshots stored on a private disk and served only through an authenticated endpoint
+
+- The API key listing never exposes the plaintext key — it is shown once, at creation time
+
 ## [0.0.0]
 
 > Not released.
