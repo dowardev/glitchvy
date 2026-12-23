@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Issue triage, tracked in [issue #34](https://github.com/dowardev/glitchvy/issues/34): the project screen shows the **issues** of the project instead of its raw events, because the server now groups the events that share a fingerprint. Every issue shows its title, its level, the number of events it holds, the number of affected users and the last time it was seen; the list is sortable by the number of events, by the number of affected users and by the first and the last time it was seen, and filterable by level, status, project and search. The detail of an issue shows its fingerprint, its first and last time and its events: the latest one is expanded (its stack trace and its context are visible without a click) and the older ones stay in an accordion. The status of an issue is its own (`open`, `in_progress`, `resolved`, `ignored`, `archived`), and the detail of an event shows the status of the issue it belongs to next to the status of the event. The raw event stream stays reachable at `/errors`: it is the list of everything that arrived, not the list of the problems.
 - The projects view has a button that seeds the demo data of the admin that is logged in, so the SPA can be seen with grouped issues without a command in a terminal. The button only exists in the development build, it says what it seeded (a toast with the number of issues and events), and it reads the list of projects again so the demo project appears in it.
 - A strict Content-Security-Policy is injected into production builds (`script-src 'self'`, no inline script, `frame-ancestors 'none'`). The SPA shipped without one, so any XSS could run inline script and exfiltrate the admin session. The `connect-src` origin list is configurable with `VITE_GLITCHVY_CSP_CONNECT_SRC` for a deployment that serves the SPA from another host.
 - The SPA authenticates with an httpOnly session cookie. `GET /api/glitchvy/csrf-cookie` bootstraps the readable XSRF token that every mutating request echoes back in the `X-XSRF-TOKEN` header.
@@ -51,6 +52,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The project list is a plain array again. The endpoint returned a cursor paginator, so the list rendered empty and creating a project failed inside the modal.
 - The API key listing was a stub that emptied the list without calling the API; it now loads the project's keys.
 - The build is green. `vue-tsc` rejected nine errors — `inset="true"` and `maxlength="100"` passing strings to boolean and number props, and an untyped router guard.
+
+## [0.1.0] - 2026-10-27
+
+> First release of the admin SPA, part of the first release of the monorepo, tracked in
+> [LBDS-301](https://linear.app/dowardev/issue/LBDS-301/build-glitchvy-error-reporter-3-packages-sdk-laravel-sdk-admin-spa).
+
+### Added
+
+- **`glitchvy-admin`** (Vue 3 + Ionic 9 SPA) — `front/`
+  - Login (Sanctum), Projects, Project detail (with API keys), Error list, Error detail
+  - Error status workflow: `open` → `in_progress` → `resolved`, plus `ignored`
+  - Screenshot viewer; Pinia stores; typed API client; Ionic CLI project (`ionic s`)
+
+### Changed
+
+- The admin SPA sticks to stock Ionic: no `<style>` blocks, only Ionic utility classes and components. The project configuration files match the `ionic start` / `composer create-project` output.
+
+### Fixed
+
+- The admin SPA could not navigate at all. A successful login left the page on `/login` with *"Cannot read properties of undefined (reading 'push')"*, and the error detail view threw *"Cannot read properties of undefined (reading 'params')"*. `useRouter()` and `useRoute()` resolve to `undefined` inside a view rendered by the Ionic router outlet, because vue-router 5 resolves its injections from the `RouterView` component. Navigation now goes through `useIonRouter()`, and the route parameters arrive as props.
+
+- The Sanctum token is persisted and sent with every authenticated request. It was discarded at login, so every call after it went out unauthenticated.
+
+- The project list renders and creating a project works. The endpoint returned a cursor paginator where the SPA expected a plain array.
+
+- The admin SPA can list the API keys it created; the listing was a stub that never called the API.
+
+- The admin build is green — `vue-tsc` rejected nine type errors that would have failed the CI build job.
 
 ## [0.0.0]
 

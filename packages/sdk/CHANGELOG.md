@@ -38,6 +38,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.1.0] - 2026-10-27
 
+> First release of the SDK, part of the first release of the monorepo, tracked in
+> [LBDS-301](https://linear.app/dowardev/issue/LBDS-301/build-glitchvy-error-reporter-3-packages-sdk-laravel-sdk-admin-spa).
+
 ### Added
 
 - Initial release of the framework-agnostic TypeScript SDK.
