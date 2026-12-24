@@ -47,6 +47,18 @@ const globalMount = {
   provide: { navManager },
 }
 
+// The expectations of this file are written down literally on purpose:
+// a test that compares the colour of a badge with the colour of the
+// table proves nothing, because a table that is wrong everywhere
+// agrees with itself.
+const EXPECTED_STATUSES = [
+  { value: 'open', label: 'Abierto', color: 'danger' },
+  { value: 'in_progress', label: 'En progreso', color: 'warning' },
+  { value: 'resolved', label: 'Resuelto', color: 'success' },
+  { value: 'ignored', label: 'Ignorado', color: 'medium' },
+  { value: 'archived', label: 'Archivado', color: 'medium' },
+]
+
 function makeIssue(overrides: Partial<IssueSummary> = {}): IssueSummary {
   return {
     id: 1,
@@ -88,9 +100,19 @@ describe('the domain of the issue statuses', () => {
     ])
   })
 
-  it('the filter of the list offers the statuses of the table', async () => {
-    const { ISSUE_STATUS_VALUES } = await loadStatusDomain()
+  it('the table carries the label and the colour of every status', async () => {
+    const { ISSUE_STATUSES } = await loadStatusDomain()
 
+    expect(ISSUE_STATUSES).toEqual({
+      open: { label: 'Abierto', color: 'danger' },
+      in_progress: { label: 'En progreso', color: 'warning' },
+      resolved: { label: 'Resuelto', color: 'success' },
+      ignored: { label: 'Ignorado', color: 'medium' },
+      archived: { label: 'Archivado', color: 'medium' },
+    })
+  })
+
+  it('the filter of the list offers the statuses of the table', async () => {
     const wrapper = mount(IssueFilters, {
       props: { modelValue: {}, hideProject: true },
       global: globalMount,
@@ -102,11 +124,10 @@ describe('the domain of the issue statuses', () => {
     const statusSelect = wrapper.findAll('ion-select')[1]
     const options = statusSelect.findAll('ion-select-option').map(option => option.attributes('value'))
 
-    expect(options).toEqual(ISSUE_STATUS_VALUES)
+    expect(options).toEqual(EXPECTED_STATUSES.map(status => status.value))
   })
 
   it('the detail of an issue offers the statuses of the table', async () => {
-    const { ISSUE_STATUS_VALUES } = await loadStatusDomain()
     vi.mocked(api.getIssue).mockResolvedValue({
       ...makeIssue(),
       events: [],
@@ -118,15 +139,13 @@ describe('the domain of the issue statuses', () => {
 
     const options = wrapper.findAll('ion-select-option').map(option => option.attributes('value'))
 
-    expect(options).toEqual(ISSUE_STATUS_VALUES)
-  })
+    expect(options).toEqual(EXPECTED_STATUSES.map(status => status.value))
+  }, 30000)
 
   it('the list item paints a status with the colour of the table', async () => {
-    const { ISSUE_STATUS_VALUES, issueStatusColor } = await loadStatusDomain()
-
-    for (const status of ISSUE_STATUS_VALUES) {
+    for (const status of EXPECTED_STATUSES) {
       const wrapper = mount(IssueListItem, {
-        props: { issue: makeIssue({ status: status as IssueStatus }) },
+        props: { issue: makeIssue({ status: status.value as IssueStatus }) },
         global: globalMount,
       })
 
@@ -134,16 +153,14 @@ describe('the domain of the issue statuses', () => {
       // the level.
       const badge = wrapper.findAllComponents(IonBadge)[1]
 
-      expect(badge.props('color')).toBe(issueStatusColor(status))
+      expect(badge.props('color')).toBe(status.color)
     }
   }, 30000)
 
   it('the detail of an issue paints a status with the colour of the table', async () => {
-    const { ISSUE_STATUS_VALUES, issueStatusColor } = await loadStatusDomain()
-
-    for (const status of ISSUE_STATUS_VALUES) {
+    for (const status of EXPECTED_STATUSES) {
       vi.mocked(api.getIssue).mockResolvedValueOnce({
-        ...makeIssue({ status: status as IssueStatus }),
+        ...makeIssue({ status: status.value as IssueStatus }),
         events: [],
         events_truncated: false,
       })
@@ -153,7 +170,7 @@ describe('the domain of the issue statuses', () => {
 
       const badge = wrapper.findAllComponents(IonBadge)[1]
 
-      expect(badge.props('color')).toBe(issueStatusColor(status))
+      expect(badge.props('color')).toBe(status.color)
     }
   }, 30000)
 })
