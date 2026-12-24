@@ -21,11 +21,11 @@
 
       <ion-col size="12" size-md="4">
         <ion-select v-model="localFilters.status" placeholder="Estado" @ionChange="emitFilters">
-          <ion-select-option value="open">Abierto</ion-select-option>
-          <ion-select-option value="in_progress">En progreso</ion-select-option>
-          <ion-select-option value="resolved">Resuelto</ion-select-option>
-          <ion-select-option value="ignored">Ignorado</ion-select-option>
-          <ion-select-option value="archived">Archivado</ion-select-option>
+          <ion-select-option
+            v-for="status in ISSUE_STATUS_VALUES"
+            :key="status"
+            :value="status"
+          >{{ issueStatusLabel(status) }}</ion-select-option>
         </ion-select>
       </ion-col>
 
@@ -63,6 +63,7 @@
 import { IonCol, IonInput, IonRow, IonSelect, IonSelectOption } from '@ionic/vue';
 import { computed, onMounted, ref, watch } from 'vue';
 import { useProjectsStore } from '@/stores/projects';
+import { ISSUE_STATUS_VALUES, issueStatusLabel } from '@/domain/issueStatus';
 import { debounce } from '@/utils/debounce';
 import type { IssueFilters } from '@/types';
 

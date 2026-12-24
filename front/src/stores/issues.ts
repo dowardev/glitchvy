@@ -14,7 +14,19 @@ export const useIssuesStore = defineStore('issues', () => {
   const detail = ref<IssueDetail | null>(null)
   const loading = ref(false)
   const detailLoading = ref(false)
-  const error = ref<string | null>(null)
+
+  /**
+   * The failure of each operation, on its own.
+   *
+   * The list, the detail and the status change are three operations
+   * that can fail apart: a shared failure told the admin that the list
+   * failed when the detail of an issue did, and the list blamed itself
+   * for a failure that was not its own. Each operation owns its
+   * failure, and only its own.
+   */
+  const listError = ref<string | null>(null)
+  const detailError = ref<string | null>(null)
+  const statusError = ref<string | null>(null)
 
   // The cursor of the page that failed: the retry asks for the same
   // page, so the admin does not lose the position of the list.
@@ -99,7 +111,7 @@ export const useIssuesStore = defineStore('issues', () => {
     const requestId = ++listRequestId
     const requestedAt = nextPublicationOrder()
     loading.value = true
-    error.value = null
+    listError.value = null
     try {
       const requestFilters = { ...filters.value }
       if (cursor) {
@@ -116,7 +128,7 @@ export const useIssuesStore = defineStore('issues', () => {
       failedListCursor.value = undefined
     } catch (err) {
       if (requestId === listRequestId) {
-        error.value = isGlitchvyApiError(err) ? err.message : 'Error de conexión'
+        listError.value = isGlitchvyApiError(err) ? err.message : 'Error de conexión'
         failedListCursor.value = cursor
       }
       throw err
@@ -131,7 +143,7 @@ export const useIssuesStore = defineStore('issues', () => {
     const requestId = ++detailRequestId
     const requestedAt = nextPublicationOrder()
     detailLoading.value = true
-    error.value = null
+    detailError.value = null
     try {
       const loaded: IssueDetail = await api.getIssue(id)
       if (requestId !== detailRequestId) return
@@ -139,7 +151,7 @@ export const useIssuesStore = defineStore('issues', () => {
       detail.value = confirmed ? { ...loaded, status: confirmed } : loaded
     } catch (err) {
       if (requestId === detailRequestId) {
-        error.value = isGlitchvyApiError(err) ? err.message : 'Error al cargar el detalle'
+        detailError.value = isGlitchvyApiError(err) ? err.message : 'Error al cargar el detalle'
       }
       throw err
     } finally {
@@ -181,7 +193,7 @@ export const useIssuesStore = defineStore('issues', () => {
       status: previous?.status,
       confirmedAt: previous?.confirmedAt,
     })
-    error.value = null
+    statusError.value = null
     try {
       const updated = await api.updateIssueStatus(id, status)
       const request = statusRequests.get(id)
@@ -205,7 +217,7 @@ export const useIssuesStore = defineStore('issues', () => {
     } catch (err) {
       const request = statusRequests.get(id)
       if (request && request.id === requestId) {
-        error.value = isGlitchvyApiError(err) ? err.message : 'Error al actualizar el estado'
+        statusError.value = isGlitchvyApiError(err) ? err.message : 'Error al actualizar el estado'
       }
       throw err
     }
@@ -230,10 +242,6 @@ export const useIssuesStore = defineStore('issues', () => {
     detail.value = null
   }
 
-  function clearError(): void {
-    error.value = null
-  }
-
   return {
     list,
     nextCursor,
@@ -242,7 +250,9 @@ export const useIssuesStore = defineStore('issues', () => {
     detail,
     loading,
     detailLoading,
-    error,
+    listError,
+    detailError,
+    statusError,
     failedListCursor,
     queuedStatusIssues,
     fetchPage,
@@ -251,6 +261,5 @@ export const useIssuesStore = defineStore('issues', () => {
     setFilters,
     replaceFilters,
     clearDetail,
-    clearError,
   }
 })

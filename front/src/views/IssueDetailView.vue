@@ -23,16 +23,20 @@
         <p>Cargando detalle...</p>
       </div>
 
-      <div v-else-if="issuesStore.error && !detail" class="ion-text-center ion-padding">
+      <div v-else-if="issuesStore.detailError && !detail" class="ion-text-center ion-padding">
         <ion-icon :icon="alertCircleOutline" size="large" color="danger" />
-        <p>{{ issuesStore.error }}</p>
+        <p>{{ issuesStore.detailError }}</p>
         <ion-button fill="outline" @click="loadDetail">Reintentar</ion-button>
       </div>
 
       <template v-else-if="detail">
-        <div v-if="issuesStore.error" class="ion-text-center ion-padding">
+        <!--
+          The detail is loaded: the failure that can still be here is
+          the one of the status change of this issue.
+        -->
+        <div v-if="issuesStore.statusError" class="ion-text-center ion-padding">
           <ion-icon :icon="alertCircleOutline" size="large" color="danger" />
-          <p>{{ issuesStore.error }}</p>
+          <p>{{ issuesStore.statusError }}</p>
         </div>
 
         <ion-card>
@@ -65,11 +69,11 @@
                   @ionChange="handleStatusChange"
                   interface="popover"
                 >
-                  <ion-select-option value="open">Abierto</ion-select-option>
-                  <ion-select-option value="in_progress">En progreso</ion-select-option>
-                  <ion-select-option value="resolved">Resuelto</ion-select-option>
-                  <ion-select-option value="ignored">Ignorado</ion-select-option>
-                  <ion-select-option value="archived">Archivado</ion-select-option>
+                  <ion-select-option
+                    v-for="status in ISSUE_STATUS_VALUES"
+                    :key="status"
+                    :value="status"
+                  >{{ issueStatusLabel(status) }}</ion-select-option>
                 </ion-select>
               </ion-item>
             </ion-list>
@@ -176,6 +180,7 @@ import {
 import { onMounted, watch, computed, ref } from 'vue';
 import { alertCircleOutline, openOutline, refreshOutline } from 'ionicons/icons';
 import { useIssuesStore } from '@/stores/issues';
+import { ISSUE_STATUS_VALUES, issueStatusColor, issueStatusLabel } from '@/domain/issueStatus';
 import type { IssueStatus } from '@/types';
 
 interface Props {
@@ -231,16 +236,7 @@ const levelColor = computed(() => {
 
 const statusColor = computed(() => {
   if (!detail.value) return 'medium';
-  switch (detail.value.status) {
-    case 'open':
-      return 'danger';
-    case 'in_progress':
-      return 'warning';
-    case 'resolved':
-      return 'success';
-    default:
-      return 'medium';
-  }
+  return issueStatusColor(detail.value.status);
 });
 
 onMounted(() => {

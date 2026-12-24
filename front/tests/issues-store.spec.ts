@@ -73,7 +73,9 @@ describe('issues store', () => {
     expect(issuesStore.detail).toBeNull()
     expect(issuesStore.loading).toBe(false)
     expect(issuesStore.detailLoading).toBe(false)
-    expect(issuesStore.error).toBeNull()
+    expect(issuesStore.listError).toBeNull()
+    expect(issuesStore.detailError).toBeNull()
+    expect(issuesStore.statusError).toBeNull()
   })
 
   it('fetches page successfully and keeps the cursors', async () => {
@@ -91,7 +93,7 @@ describe('issues store', () => {
     expect(issuesStore.nextCursor).toBe('next123')
     expect(issuesStore.prevCursor).toBe('prev123')
     expect(issuesStore.loading).toBe(false)
-    expect(issuesStore.error).toBeNull()
+    expect(issuesStore.listError).toBeNull()
   })
 
   it('sends the cursor of the requested page', async () => {
@@ -128,7 +130,7 @@ describe('issues store', () => {
 
     await expect(issuesStore.fetchPage()).rejects.toThrow()
 
-    expect(issuesStore.error).toBe('Error de conexión')
+    expect(issuesStore.listError).toBe('Error de conexión')
     expect(issuesStore.loading).toBe(false)
   })
 
@@ -164,7 +166,7 @@ describe('issues store', () => {
     expect(issuesStore.detail).toEqual(detail)
     expect(issuesStore.detail?.events).toHaveLength(1)
     expect(issuesStore.detailLoading).toBe(false)
-    expect(issuesStore.error).toBeNull()
+    expect(issuesStore.detailError).toBeNull()
   })
 
   it('handles detail error', async () => {
@@ -174,7 +176,7 @@ describe('issues store', () => {
 
     await expect(issuesStore.loadDetail(1)).rejects.toThrow()
 
-    expect(issuesStore.error).toBe('Error al cargar el detalle')
+    expect(issuesStore.detailError).toBe('Error al cargar el detalle')
     expect(issuesStore.detailLoading).toBe(false)
   })
 
@@ -191,7 +193,7 @@ describe('issues store', () => {
     expect(api.updateIssueStatus).toHaveBeenCalledWith(1, 'in_progress')
     expect(issuesStore.list[0].status).toBe('in_progress')
     expect(issuesStore.detail?.status).toBe('in_progress')
-    expect(issuesStore.error).toBeNull()
+    expect(issuesStore.statusError).toBeNull()
   })
 
   it('handles status update error', async () => {
@@ -201,7 +203,7 @@ describe('issues store', () => {
 
     await expect(issuesStore.setStatus(1, 'resolved')).rejects.toThrow()
 
-    expect(issuesStore.error).toBe('Error al actualizar el estado')
+    expect(issuesStore.statusError).toBe('Error al actualizar el estado')
   })
 
   it('an older list response does not publish over a newer one', async () => {
@@ -284,7 +286,7 @@ describe('issues store', () => {
     await second
 
     // The last change succeeded: its error is the only one that counts.
-    expect(issuesStore.error).toBeNull()
+    expect(issuesStore.statusError).toBeNull()
     expect(issuesStore.list[0].status).toBe('ignored')
   })
 
@@ -308,7 +310,7 @@ describe('issues store', () => {
     // The change of issue 1 is not cancelled by the change of issue 2.
     expect(issuesStore.list[0].status).toBe('resolved')
     expect(issuesStore.list[1].status).toBe('ignored')
-    expect(issuesStore.error).toBeNull()
+    expect(issuesStore.statusError).toBeNull()
   })
 
   it('a failed change does not discard the state the server confirmed before', async () => {
@@ -329,12 +331,12 @@ describe('issues store', () => {
     resolveOlder({ ...issue, status: 'resolved' as const })
     await pending
     await expect(newer).rejects.toThrow()
-    expect(issuesStore.error).toBe('Error al actualizar el estado')
+    expect(issuesStore.statusError).toBe('Error al actualizar el estado')
 
     // The newest change failed: the state the server confirmed before it
     // is the one that is shown.
     expect(issuesStore.list[0].status).toBe('resolved')
-    expect(issuesStore.error).toBe('Error al actualizar el estado')
+    expect(issuesStore.statusError).toBe('Error al actualizar el estado')
   })
 
   it('a confirmed change survives the failure of the next change of the same issue', async () => {
@@ -367,7 +369,7 @@ describe('issues store', () => {
 
     // The state the server confirmed is the one that is shown.
     expect(issuesStore.list[0].status).toBe('resolved')
-    expect(issuesStore.error).toBe('Error al actualizar el estado')
+    expect(issuesStore.statusError).toBe('Error al actualizar el estado')
   })
 
   it('a detail response requested before a confirmed change does not overwrite the confirmed status', async () => {
@@ -576,9 +578,69 @@ describe('issues store', () => {
     expect(issuesStore.detail).toBeNull()
   })
 
-  it('clearError resets error', () => {
-    issuesStore.error = 'Some error'
-    issuesStore.clearError()
-    expect(issuesStore.error).toBeNull()
+  it('the failure of the list is not the failure of the detail', async () => {
+    vi.mocked(api.listIssues).mockRejectedValueOnce(new Error('boom'))
+
+    await expect(issuesStore.fetchPage()).rejects.toThrow()
+
+    expect(issuesStore.listError).toBe('Error de conexión')
+    expect(issuesStore.detailError).toBeNull()
+    expect(issuesStore.statusError).toBeNull()
+  })
+
+  it('the failure of the detail is not the failure of the list', async () => {
+    vi.mocked(api.getIssue).mockRejectedValueOnce(new Error('boom'))
+
+    await expect(issuesStore.loadDetail(1)).rejects.toThrow()
+
+    expect(issuesStore.detailError).toBe('Error al cargar el detalle')
+    expect(issuesStore.listError).toBeNull()
+    expect(issuesStore.statusError).toBeNull()
+  })
+
+  it('a list request does not erase the failure of the detail', async () => {
+    vi.mocked(api.getIssue).mockRejectedValueOnce(new Error('boom'))
+    await expect(issuesStore.loadDetail(1)).rejects.toThrow()
+
+    vi.mocked(api.listIssues).mockResolvedValueOnce({ data: [], next_cursor: null, prev_cursor: null })
+    await issuesStore.fetchPage()
+
+    // The failure of the detail is still the failure the admin has to
+    // read: the list request does not take it away.
+    expect(issuesStore.detailError).toBe('Error al cargar el detalle')
+  })
+
+  it('a list request does not erase the failure of the status change', async () => {
+    vi.mocked(api.updateIssueStatus).mockRejectedValueOnce(new Error('boom'))
+    await expect(issuesStore.setStatus(1, 'resolved')).rejects.toThrow()
+
+    vi.mocked(api.listIssues).mockResolvedValueOnce({ data: [], next_cursor: null, prev_cursor: null })
+    await issuesStore.fetchPage()
+
+    // The failure of the status change is still the failure the admin
+    // has to read: the list request does not take it away.
+    expect(issuesStore.statusError).toBe('Error al actualizar el estado')
+    expect(issuesStore.listError).toBeNull()
+  })
+
+  it('the failure of the status change is not the failure of the list', async () => {
+    vi.mocked(api.updateIssueStatus).mockRejectedValueOnce(new Error('boom'))
+
+    await expect(issuesStore.setStatus(1, 'resolved')).rejects.toThrow()
+
+    expect(issuesStore.statusError).toBe('Error al actualizar el estado')
+    expect(issuesStore.listError).toBeNull()
+    expect(issuesStore.detailError).toBeNull()
+  })
+
+  it('a new detail load clears the failure of the previous one', async () => {
+    vi.mocked(api.getIssue).mockRejectedValueOnce(new Error('boom'))
+    await expect(issuesStore.loadDetail(1)).rejects.toThrow()
+
+    vi.mocked(api.getIssue).mockResolvedValueOnce({ ...makeIssue(), events: [], events_truncated: false })
+    await issuesStore.loadDetail(1)
+
+    // Only the failure of its own operation is cleared.
+    expect(issuesStore.detailError).toBeNull()
   })
 })
