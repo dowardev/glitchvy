@@ -15,7 +15,12 @@
     </ion-header>
 
     <ion-content>
-      <IssueFilters v-model="filters" :hide-project="!!props.projectId" @update:modelValue="handleFiltersChange" />
+      <!--
+        The filters have one owner: the parent applies the change of
+        the filters. A second binding of the same event would write the
+        filters of the list a second time.
+      -->
+      <IssueFilters :model-value="filters" :hide-project="!!props.projectId" @update:modelValue="handleFiltersChange" />
 
       <div v-if="issuesStore.loading && issuesStore.list.length === 0" class="ion-text-center ion-padding">
         <ion-spinner name="crescent" />
@@ -28,15 +33,15 @@
           loaded off the screen: the failure is told apart from them, and
           the admin can retry without losing the list.
         -->
-        <div v-if="issuesStore.error" class="ion-text-center ion-padding">
+        <div v-if="issuesStore.listError" class="ion-text-center ion-padding">
           <ion-icon :icon="alertCircleOutline" size="large" color="danger" />
-          <p>{{ issuesStore.error }}</p>
+          <p>{{ issuesStore.listError }}</p>
           <ion-button fill="outline" @click="loadPage(issuesStore.failedListCursor)">
             Reintentar
           </ion-button>
         </div>
 
-        <ion-list v-if="issuesStore.list.length === 0 && !issuesStore.error" lines="none">
+        <ion-list v-if="issuesStore.list.length === 0 && !issuesStore.listError" lines="none">
           <ion-item>
             <ion-label class="ion-text-center">
               <ion-icon :icon="bugOutline" size="large" color="medium" />

@@ -20,6 +20,7 @@
 <script setup lang="ts">
 import { IonBadge, IonItem, IonLabel, IonText, useIonRouter } from '@ionic/vue';
 import { computed } from 'vue';
+import { issueStatusColor } from '@/domain/issueStatus';
 import type { IssueSummary } from '@/types';
 
 interface Props {
@@ -43,20 +44,7 @@ const levelColor = computed(() => {
   }
 });
 
-const statusColor = computed(() => {
-  switch (props.issue.status) {
-    case 'open':
-      return 'danger';
-    case 'in_progress':
-      return 'warning';
-    case 'resolved':
-      return 'success';
-    case 'archived':
-      return 'medium';
-    default:
-      return 'medium';
-  }
-});
+const statusColor = computed(() => issueStatusColor(props.issue.status));
 
 function formatDate(dateStr: string): string {
   return new Date(dateStr).toLocaleString();

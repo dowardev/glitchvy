@@ -109,6 +109,8 @@ front/
 │   │   ├── ScreenshotViewer.vue # Screenshot fetch + fullscreen modal
 │   │   ├── ProjectCreateModal.vue # Create project modal
 │   │   └── ApiKeyCreateModal.vue  # Create API key modal with plaintext display
+│   ├── domain/
+│   │   └── issueStatus.ts     # Table of the issue statuses: options, labels and colours
 │   ├── stores/
 │   │   ├── auth.ts            # Auth state (user, login, logout, fetchMe)
 │   │   ├── projects.ts        # Projects list, create, API keys
@@ -134,6 +136,7 @@ front/
 │   ├── errors-store.spec.ts   # Errors store tests
 │   ├── issues-store.spec.ts   # Issues store tests
 │   ├── issues-views.spec.ts   # Issue list, issue detail and event detail tests
+│   ├── issue-status-domain.spec.ts # Shared table of the issue statuses
 │   └── projects-store.spec.ts # Projects store tests
 ├── ionic.config.json          # Ionic project config
 ├── vite.config.ts             # Vite config + proxy + test config

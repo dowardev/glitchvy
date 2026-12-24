@@ -37,6 +37,7 @@ import IssueFilters from '@/components/IssueFilters.vue'
 import IssueListView from '@/views/IssueListView.vue'
 import IssueDetailView from '@/views/IssueDetailView.vue'
 import ErrorDetailView from '@/views/ErrorDetailView.vue'
+import { useIssuesStore } from '@/stores/issues'
 import type { IssueDetail, IssueSummary } from '@/types'
 
 // The Ionic router is injected as `navManager`; the views only push
@@ -259,6 +260,68 @@ describe('issue views', () => {
     // the failure is told apart from them.
     expect(wrapper.text()).toContain('TypeError: Undefined variable $foo')
     expect(wrapper.text()).toContain('Error de conexión')
+  })
+
+  it('the failure of the detail is not shown as the failure of the list', async () => {
+    vi.mocked(api.listProjects).mockResolvedValue([])
+    vi.mocked(api.listIssues).mockResolvedValue({
+      data: [makeIssue()],
+      next_cursor: null,
+      prev_cursor: null,
+    })
+    vi.mocked(api.getIssue).mockRejectedValueOnce(new Error('boom'))
+
+    const wrapper = mount(IssueListView, { global: globalMount })
+    await flushPromises()
+
+    // The detail of an issue fails in the store the list reads from.
+    const store = useIssuesStore()
+    await store.loadDetail(1).catch(() => undefined)
+    await flushPromises()
+
+    // The list does not blame itself for a detail that failed: the
+    // failure of the detail belongs to the detail.
+    expect(wrapper.text()).not.toContain('Error al cargar el detalle')
+  })
+
+  it('the failure of the status change is not shown as the failure of the list', async () => {
+    vi.mocked(api.listProjects).mockResolvedValue([])
+    vi.mocked(api.listIssues).mockResolvedValue({
+      data: [makeIssue()],
+      next_cursor: null,
+      prev_cursor: null,
+    })
+    vi.mocked(api.updateIssueStatus).mockRejectedValueOnce(new Error('boom'))
+
+    const wrapper = mount(IssueListView, { global: globalMount })
+    await flushPromises()
+
+    // The status change of an issue fails in the store the list reads from.
+    const store = useIssuesStore()
+    await store.setStatus(1, 'resolved').catch(() => undefined)
+    await flushPromises()
+
+    // The list does not blame itself for a status change that failed:
+    // the failure belongs to the status change.
+    expect(wrapper.text()).not.toContain('Error al actualizar el estado')
+  })
+
+  it('the filter of the list has one owner for its update event', async () => {
+    vi.mocked(api.listProjects).mockResolvedValue([])
+    vi.mocked(api.listIssues).mockResolvedValue({
+      data: [],
+      next_cursor: null,
+      prev_cursor: null,
+    })
+
+    const wrapper = mount(IssueListView, { global: globalMount })
+    await flushPromises()
+
+    // The parent applies the change of the filters once: a second owner
+    // of the same event writes the filters of the list a second time.
+    const filters = wrapper.findComponent(IssueFilters)
+    const handlers = filters.vm.$.vnode.props['onUpdate:modelValue']
+    expect(Array.isArray(handlers) ? handlers.length : 1).toBe(1)
   })
 
   it('the detail view shows the failure of a status update', async () => {

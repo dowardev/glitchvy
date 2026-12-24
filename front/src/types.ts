@@ -3,13 +3,14 @@
 
 export type Level = 'debug' | 'info' | 'warning' | 'error' | 'critical'
 
-export type Status = 'open' | 'in_progress' | 'resolved' | 'ignored'
-
 /**
- * The status of an issue (the group of events). It is the status of an
- * event plus `archived`: an issue can be archived, an event cannot.
+ * The status of an event and the status of an issue live in the domain
+ * of the statuses: the filter, the select and the badge of the admin
+ * SPA read their options and their colour from there.
  */
-export type IssueStatus = Status | 'archived'
+import type { IssueStatus, Status } from '@/domain/issueStatus'
+
+export type { IssueStatus, Status }
 
 /** The columns the issue list can be sorted by. */
 export type IssueSort = 'count' | 'users_affected' | 'first_seen_at' | 'last_seen_at'
