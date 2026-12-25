@@ -47,12 +47,16 @@
 glitchvy/
 ├── LICENSE                              (AGPL-3.0)
 ├── README.md
+├── AGENTS.md                            (the working agreement of the monorepo)
 ├── CHANGELOG.md                         (Keep a Changelog)
 ├── .gitlab-ci.yml                       (lint + test + build per package)
 ├── .editorconfig
 ├── .gitignore
 ├── package.json                         (root, pnpm workspaces)
 ├── pnpm-workspace.yaml
+├── setup.sh                             (first-run configuration)
+├── scripts/
+│   └── dev-stop.sh                      (stops the dev servers of this repo)
 ├── packages/
 │   └── sdk/                             (npm `@dowardev/glitchvy` — the only consumer installable)
 ├── front/                               (npm `glitchvy-admin` — Vue 3 + Ionic)
@@ -74,6 +78,10 @@ composer install
 php artisan migrate --seed
 php artisan serve  # → http://127.0.0.1:8000
 ```
+
+The port of the API is decided by `back/.env.development` (`SERVER_PORT`),
+and `BACK_PORT` in the shell overrides it for one run. See [the ports of the
+development](#the-ports-of-the-development).
 
 The seeder creates an initial admin user (`admin@glitchvy.app`) and prints a random password to stdout. Log in via the front, or use the API directly.
 
@@ -104,10 +112,12 @@ curl -X POST http://127.0.0.1:8000/api/auth/login \
 ```bash
 cd front
 pnpm install
-ionic s   # → http://localhost:8100
+pnpm dev   # → http://localhost:5173
 ```
 
-`VITE_GLITCHVY_API_URL` defaults to `/api` (proxied to Laravel in dev). Set `VITE_GLITCHVY_PROXY_TARGET` if your Laravel isn't on :8000.
+`VITE_GLITCHVY_API_URL` defaults to `/api` (proxied to Laravel in dev). The
+target of the proxy follows the resolved port of the API, so it never points
+at a different backend than the one that runs.
 
 ### SDK (consumer installable)
 
@@ -128,6 +138,50 @@ initErrorReporter({
   environment: 'production',
 });
 ```
+
+## The ports of the development
+
+**One env file per mode decides the port, the shell overrides it for one
+run.** The frontend, the backend, the proxy, the stop script and the
+allowlists of the API resolve the port through the same model, so they can
+never disagree.
+
+| Side | Chain (strongest first) |
+|---|---|
+| Frontend | `FRONT_PORT` (shell) → `FRONT_PORT` of `front/.env.<mode>` → `5173` |
+| Backend | `BACK_PORT` (shell) → `SERVER_PORT` (exported) → `SERVER_PORT` of `back/.env.<mode>` → `SERVER_PORT` of `back/.env` → `8000` |
+
+```bash
+BACK_PORT=9000 pnpm dev:back            # the API on 9000
+FRONT_PORT=5174 pnpm dev:admin          # the SPA on 5174
+BACK_PORT=9000 FRONT_PORT=5174 pnpm dev:admin   # the proxy follows 9000
+```
+
+- The file of the mode decides: `front/.env.development` and
+  `back/.env.development`. Each side names its own mode: the SPA takes the
+  mode of Vite (`--mode`), the API takes the mode of artisan (`--env`) or of
+  the environment (`APP_ENV`). The generic `.env` and the local variants
+  (`.env.local`, `.env.development.local`) never decide a port: a
+  declaration they hold is reported as ignored, never applied silently.
+- The shell wins over every file, for one run. An empty value counts as
+  absent.
+- The proxy of the dev server targets the resolved port of the API, and it
+  recomputes that target on every request: the API publishes the port it
+  really took, so the SPA follows it even when it started later. The dev
+  server uses `strictPort: true`: a busy port is a failure with a clear
+  message, never a silent jump.
+- The allowlists of the API (CORS and Sanctum) name the origin the SPA
+  really serves, including the port that the dev server published.
+
+```bash
+pnpm dev:stop   # stops the dev servers of THIS repository
+```
+
+The stop script stops the servers by process, never by port: it only stops
+the processes whose working directory is inside this repository.
+
+The detail of the model, and the commands of the monorepo, live in
+[AGENTS.md](./AGENTS.md).
 
 ## Status
 

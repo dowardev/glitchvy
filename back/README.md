@@ -43,8 +43,10 @@ Key environment variables (see `.env.example`):
 | `GLITCHVY_RATE_LIMIT` | Ingest rate limit per project (`requests,minutes`) | `60,1` |
 | `GLITCHVY_LOGIN_RATE_LIMIT` | Admin login rate limit per IP and email (`requests,minutes`) | `5,1` |
 | `GLITCHVY_CSRF_RATE_LIMIT` | Rate limit of the CSRF cookie endpoint, per IP (`requests,minutes`) | `60,1` |
-| `SANCTUM_STATEFUL_DOMAINS` | Origins allowed to authenticate with the session cookie | `localhost,localhost:8100,127.0.0.1,127.0.0.1:8100,::1` |
+| `SANCTUM_STATEFUL_DOMAINS` | Extra origins allowed to authenticate with the session cookie. The loopback origins are stateful in every environment | (empty: `config/sanctum.php` adds the loopback) |
 | `CORS_ALLOWED_ORIGINS` | Origins allowed to call the API (`*` by default: the SDK posts from the consumer app's own origin) | `*` |
+| `SERVER_PORT` | The port of the API, in `back/.env.development`. `BACK_PORT` in the shell overrides it for one run | `8000` |
+| `FRONTEND_URL` | The origin of the SPA. A loopback origin takes the resolved frontend port | `http://localhost:5173` |
 | `SESSION_SAME_SITE` | SameSite attribute of the session cookie | `lax` |
 | `SESSION_SECURE_COOKIE` | Send the session cookie over HTTPS only | `false` |
 
@@ -65,6 +67,18 @@ cookies usable.
 php artisan serve
 # Server runs on http://localhost:8000
 ```
+
+The port is decided by `back/.env.development` (`SERVER_PORT`), and the shell
+overrides it for one run:
+
+```bash
+BACK_PORT=9000 php artisan serve   # → http://localhost:9000
+```
+
+`BACK_PORT` is mapped to the `SERVER_PORT` that `artisan serve` reads. The
+port of the SPA (`FRONT_PORT`, in `front/.env.development`) and the port of
+the API share one model, so the allowlists of the API name the origin the
+SPA really serves. See [the ports of the development](../README.md#the-ports-of-the-development).
 
 ## API Endpoints
 
@@ -139,10 +153,11 @@ Two ways to authenticate:
 
 **Which origins open a session.** The stateful domains are the loopback
 interface plus whatever `SANCTUM_STATEFUL_DOMAINS` declares. The loopback
-entries carry a port wildcard on purpose: the admin SPA runs on a port of its
-own (Ionic picks a free one, and it changes between runs), and a domain
-without a port does not match the bare host — `localhost` alone would leave the
-SPA unauthenticated on every port but the default one.
+entries are `localhost`, `localhost:*`, `127.0.0.1`, `127.0.0.1:*`, `[::1]` and
+`[::1]:*`: the port wildcard is on purpose, because the admin SPA runs on a
+port of its own (Ionic picks a free one, and it changes between runs), and a
+domain without a port does not match the bare host — `localhost` alone would
+leave the SPA unauthenticated on every port but the default one.
 
 The wildcard is a `Str::is` pattern, not a Sanctum feature: Sanctum matches the
 browser origin against `"<entry>/*"` and `Str::is` understands the glob, so
@@ -358,8 +373,9 @@ MySQL it is `mysql`, and `php artisan db:show` says which connection and which
 database are in use. That database also needs the schema of this feature, so
 run `php artisan migrate` before seeding it.
 
-The SPA proxies the API to `http://localhost:8000` by default, so it shows the
-demo project, its 7 issues and its 100 events without any further setting. Use
+The SPA proxies the API to the resolved port of the API (`http://localhost:8000`
+by default), so it shows the demo project, its 7 issues and its 100 events
+without any further setting. Use
 `--database=<connection>` to seed another connection on purpose.
 
 The command only rewrites the rows of the demo project, so it can be run as many

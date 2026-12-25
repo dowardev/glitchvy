@@ -1,0 +1,546 @@
+/**
+ * The resolution of the development ports of the monorepo.
+ *
+ * The model (GitHub issue #62): one file per mode decides the port, the
+ * shell overrides the file for one run, and every part of the tooling
+ * (the dev server, the proxy, the stop script and the documentation)
+ * resolves the port through this same model, so the proxy can never point
+ * at a different backend port than the one the server is actually using.
+ *
+ * The chains, from the strongest source to the weakest:
+ *
+ *   Frontend: FRONT_PORT (shell) > the env file of the mode > 5173.
+ *   Backend:  BACK_PORT (shell) > SERVER_PORT (exported) > the env file of
+ *             the mode > the generic env file > 8000.
+ *
+ * The backend also honors an explicit `--port` of `artisan serve`: that one
+ * lives in the command line of the server, so the tooling that runs beside
+ * it cannot see it. A run that needs the proxy to follow an explicit
+ * `--port` exports `BACK_PORT` (or `SERVER_PORT`) instead.
+ *
+ * The generic env file and the local variants never decide the frontend
+ * port, and the local variants never decide the backend port: a
+ * declaration they hold is reported as ignored, never applied silently.
+ *
+ * An invalid value (a port that is not a number between 1 and 65535) never
+ * decides anything: the next source of the chain is consulted and the
+ * invalid declaration is reported.
+ */
+
+import { relative, resolve as resolvePath } from 'node:path'
+
+import type { BackendPublication } from './devRuntime.ts'
+import {
+  ignoredBackendEnvFiles,
+  ignoredEnvFiles,
+  readEnvDeclarations,
+} from './envMode.ts'
+
+/**
+ * The default of the frontend: the port of Vite.
+ */
+export const DEFAULT_FRONT_PORT = 5173
+
+/**
+ * The default of the backend: the port of Laravel.
+ */
+export const DEFAULT_BACK_PORT = 8000
+
+/**
+ * The name of the variable that carries the frontend port.
+ */
+export const FRONT_PORT_KEY = 'FRONT_PORT'
+
+/**
+ * The name of the variable that carries the backend port in the shell.
+ */
+export const BACK_PORT_KEY = 'BACK_PORT'
+
+/**
+ * The name of the variable that carries the backend port in Laravel.
+ */
+export const SERVER_PORT_KEY = 'SERVER_PORT'
+
+/**
+ * The name of the variable that overrides the proxy target.
+ */
+export const PROXY_TARGET_KEY = 'VITE_GLITCHVY_PROXY_TARGET'
+
+/**
+ * Where the resolved value comes from.
+ *
+ * A published value is one that a running server told us: it is observed,
+ * not declared, so it beats every declared source.
+ */
+export type PortSource =
+  | 'shell'
+  | 'mode-file'
+  | 'generic-file'
+  | 'default'
+  | 'published-backend'
+
+/**
+ * A resolved port: the port, the source that decided it, and the origin
+ * that the report names.
+ */
+export interface PortResolution {
+  port: number
+  source: PortSource
+  origin: string
+}
+
+/**
+ * A declaration that did not decide anything: an invalid value, or a
+ * declaration of a file that does not decide the port.
+ */
+export interface RejectedDeclaration {
+  name: string
+  value: string
+  file: string
+  reason: string
+}
+
+/**
+ * The result of a resolution: the port and the declarations that were
+ * rejected on the way.
+ */
+export interface PortResolutionResult {
+  resolution: PortResolution
+  rejected: RejectedDeclaration[]
+}
+
+/**
+ * The value of an exported variable. An empty value counts as absent.
+ */
+export function shellValue(
+  shell: Record<string, string | undefined>,
+  name: string,
+): string | undefined {
+  const value = shell[name]
+
+  if (typeof value !== 'string') {
+    return undefined
+  }
+
+  const trimmed = value.trim()
+
+  return trimmed === '' ? undefined : trimmed
+}
+
+/**
+ * Whether a value is a port: a number between 1 and 65535.
+ */
+export function isValidPort(value: string | undefined): boolean {
+  if (value === undefined || !/^\d+$/.test(value)) {
+    return false
+  }
+
+  const port = Number(value)
+
+  return port >= 1 && port <= 65535
+}
+
+/**
+ * The port of the frontend: the shell, then the env file of the mode, then
+ * the default of Vite.
+ */
+export function resolveFrontPort(params: {
+  shell: Record<string, string | undefined>
+  modeFile: string
+  defaultPort?: number
+}): PortResolutionResult {
+  const { shell, modeFile } = params
+  const rejected: RejectedDeclaration[] = []
+
+  const fromShell = shellValue(shell, FRONT_PORT_KEY)
+
+  if (fromShell !== undefined) {
+    if (isValidPort(fromShell)) {
+      return {
+        resolution: {
+          port: Number(fromShell),
+          source: 'shell',
+          origin: `${FRONT_PORT_KEY} in the shell`,
+        },
+        rejected,
+      }
+    }
+
+    rejected.push({
+      name: FRONT_PORT_KEY,
+      value: fromShell,
+      file: 'the shell',
+      reason: 'it is not a port',
+    })
+  }
+
+  const declared = readEnvDeclarations({ file: modeFile })[FRONT_PORT_KEY]
+
+  if (declared !== undefined) {
+    if (isValidPort(declared)) {
+      return {
+        resolution: {
+          port: Number(declared),
+          source: 'mode-file',
+          origin: modeFile,
+        },
+        rejected,
+      }
+    }
+
+    rejected.push({
+      name: FRONT_PORT_KEY,
+      value: declared,
+      file: modeFile,
+      reason: 'it is not a port',
+    })
+  }
+
+  return {
+    resolution: {
+      port: params.defaultPort ?? DEFAULT_FRONT_PORT,
+      source: 'default',
+      origin: 'the default of Vite',
+    },
+    rejected,
+  }
+}
+
+/**
+ * The port of the backend: the shell, then the exported variable of
+ * Laravel, then the env file of the mode, then the generic env file, then
+ * the default of Laravel.
+ */
+export function resolveBackPort(params: {
+  shell: Record<string, string | undefined>
+  modeFile: string
+  genericFile: string
+  defaultPort?: number
+}): PortResolutionResult {
+  const { shell, modeFile, genericFile } = params
+  const rejected: RejectedDeclaration[] = []
+
+  for (const name of [BACK_PORT_KEY, SERVER_PORT_KEY]) {
+    const fromShell = shellValue(shell, name)
+
+    if (fromShell === undefined) {
+      continue
+    }
+
+    if (isValidPort(fromShell)) {
+      return {
+        resolution: {
+          port: Number(fromShell),
+          source: 'shell',
+          origin: `${name} in the shell`,
+        },
+        rejected,
+      }
+    }
+
+    rejected.push({
+      name,
+      value: fromShell,
+      file: 'the shell',
+      reason: 'it is not a port',
+    })
+  }
+
+  const fromModeFile = readEnvDeclarations({ file: modeFile })[SERVER_PORT_KEY]
+
+  if (fromModeFile !== undefined) {
+    if (isValidPort(fromModeFile)) {
+      return {
+        resolution: {
+          port: Number(fromModeFile),
+          source: 'mode-file',
+          origin: modeFile,
+        },
+        rejected,
+      }
+    }
+
+    rejected.push({
+      name: SERVER_PORT_KEY,
+      value: fromModeFile,
+      file: modeFile,
+      reason: 'it is not a port',
+    })
+  }
+
+  const fromGenericFile = readEnvDeclarations({ file: genericFile })[SERVER_PORT_KEY]
+
+  if (fromGenericFile !== undefined) {
+    if (isValidPort(fromGenericFile)) {
+      return {
+        resolution: {
+          port: Number(fromGenericFile),
+          source: 'generic-file',
+          origin: genericFile,
+        },
+        rejected,
+      }
+    }
+
+    rejected.push({
+      name: SERVER_PORT_KEY,
+      value: fromGenericFile,
+      file: genericFile,
+      reason: 'it is not a port',
+    })
+  }
+
+  return {
+    resolution: {
+      port: params.defaultPort ?? DEFAULT_BACK_PORT,
+      source: 'default',
+      origin: 'the default of Laravel',
+    },
+    rejected,
+  }
+}
+
+/**
+ * The names of the files of a resolution, the way the report and the JSON
+ * of the tooling name them: relative to the root of the monorepo, so a
+ * report of a run of one machine reads the same on every machine.
+ */
+export function relativizeDeclarations(
+  result: PortResolutionResult,
+  repoRoot: string,
+): PortResolutionResult {
+  return {
+    resolution: result.resolution,
+    rejected: result.rejected.map((entry) => ({
+      ...entry,
+      file: entry.file === 'the shell' ? entry.file : relative(repoRoot, entry.file),
+    })),
+  }
+}
+
+/**
+ * The target of the proxy of the dev server.
+ *
+ * The target follows the resolved backend port, so the proxy can never
+ * point at a different port than the one the server is using. An explicit
+ * `VITE_GLITCHVY_PROXY_TARGET` in the shell wins for that run.
+ */
+export function resolveProxyTarget(params: {
+  shell: Record<string, string | undefined>
+  backPort: number
+}): { target: string; source: 'shell' | 'resolved-backend-port'; origin: string } {
+  const fromShell = shellValue(params.shell, PROXY_TARGET_KEY)
+
+  if (fromShell !== undefined) {
+    return {
+      target: fromShell,
+      source: 'shell',
+      origin: `${PROXY_TARGET_KEY} in the shell`,
+    }
+  }
+
+  return {
+    target: `http://localhost:${params.backPort}`,
+    source: 'resolved-backend-port',
+    origin: 'the resolved backend port',
+  }
+}
+
+/**
+ * The declarations of a name that the given files hold: they are reported
+ * as ignored, never applied silently.
+ */
+export function ignoredDeclarations(params: {
+  files: string[]
+  name: string
+  reason: string
+}): RejectedDeclaration[] {
+  const ignored: RejectedDeclaration[] = []
+
+  for (const file of params.files) {
+    const value = readEnvDeclarations({ file })[params.name]
+
+    if (value === undefined) {
+      continue
+    }
+
+    ignored.push({
+      name: params.name,
+      value,
+      file,
+      reason: params.reason,
+    })
+  }
+
+  return ignored
+}
+
+/**
+ * The `--port` option of the command line, when the command has one.
+ *
+ * The option lives in the command of the dev server only: the backend
+ * cannot see it, so a run that uses it needs the shell to name the port
+ * the other side reads.
+ */
+export function cliPortOption(argv: string[]): string | undefined {
+  for (let index = 0; index < argv.length; index += 1) {
+    const argument = argv[index]
+
+    if (argument === '--port' && argv[index + 1] !== undefined) {
+      return argv[index + 1].trim()
+    }
+
+    if (argument.startsWith('--port=')) {
+      return argument.slice('--port='.length).trim()
+    }
+  }
+
+  return undefined
+}
+
+/**
+ * The ports of the monorepo, resolved together.
+ *
+ * The dev server (front/vite.config.ts), the stop script
+ * (scripts/dev-stop.sh) and the tests all call this function, so they can
+ * never disagree about the port that a run uses.
+ *
+ * The mode files are the files that decide: `front/.env.<mode>` for the
+ * frontend and `back/.env.<mode>` for the backend. The generic file and
+ * the local variants are reported as ignored.
+ *
+ * The publication of the running backend (see config/devRuntime.ts) is
+ * the strongest source of the backend port: the backend can be started
+ * with a mode or a port that only its own command line names, and the
+ * publication is what it really uses.
+ */
+export function resolveDevPorts(params: {
+  repoRoot: string
+  frontDir: string
+  backDir: string
+  frontMode: string
+  backMode: string
+  shell: Record<string, string | undefined>
+  argv?: string[]
+  backendPublication?: BackendPublication | null
+}): {
+  front: PortResolutionResult
+  back: PortResolutionResult
+  proxy: { target: string; source: 'shell' | 'resolved-backend-port'; origin: string }
+  ignored: RejectedDeclaration[]
+  notices: string[]
+} {
+  const { repoRoot, frontDir, backDir, frontMode, backMode, shell } = params
+
+  // The publication of the running backend: it names the mode and the
+  // port that the server really uses, and it is alive only while that
+  // server runs.
+  const publication = params.backendPublication ?? null
+  const effectiveBackMode = publication?.mode ?? backMode
+
+  const frontModeFile = resolvePath(frontDir, `.env.${frontMode}`)
+  const backModeFile = resolvePath(backDir, `.env.${effectiveBackMode}`)
+  const backGenericFile = resolvePath(backDir, '.env')
+
+  const front = relativizeDeclarations(
+    resolveFrontPort({ shell, modeFile: frontModeFile }),
+    repoRoot,
+  )
+  const backModel = relativizeDeclarations(
+    resolveBackPort({
+      shell,
+      modeFile: backModeFile,
+      genericFile: backGenericFile,
+    }),
+    repoRoot,
+  )
+
+  // The publication is an observed value: it beats every declared one.
+  const back: PortResolutionResult = publication
+    ? {
+        resolution: {
+          port: publication.port,
+          source: 'published-backend',
+          origin: 'the port that the running backend published',
+        },
+        rejected: backModel.rejected,
+      }
+    : backModel
+
+  const proxy = resolveProxyTarget({ shell, backPort: back.resolution.port })
+
+  const ignored = [
+    ...ignoredDeclarations({
+      files: ignoredEnvFiles({ dir: frontDir, mode: frontMode }).map(
+        (source) => source.file,
+      ),
+      name: FRONT_PORT_KEY,
+      reason: `the port is declared in ${relative(repoRoot, frontModeFile)}`,
+    }),
+    ...ignoredDeclarations({
+      files: ignoredBackendEnvFiles({ dir: backDir, mode: effectiveBackMode }).map(
+        (source) => source.file,
+      ),
+      name: SERVER_PORT_KEY,
+      reason: `the port is declared in ${relative(repoRoot, backModeFile)}`,
+    }),
+    ...ignoredDeclarations({
+      files: [
+        frontModeFile,
+        ...ignoredEnvFiles({ dir: frontDir, mode: frontMode }).map(
+          (source) => source.file,
+        ),
+      ],
+      name: PROXY_TARGET_KEY,
+      reason: 'the proxy target follows the resolved backend port',
+    }),
+  ].map((entry) => ({ ...entry, file: relative(repoRoot, entry.file) }))
+
+  const notices: string[] = []
+
+  // The option of the command line moves the dev server. The API reads
+  // the port that the dev server publishes, so the allowlist names it
+  // anyway; the shell names the same port for the runs that cannot rely
+  // on the publication.
+  const cliOption = cliPortOption(params.argv ?? [])
+
+  if (cliOption !== undefined && cliOption !== String(front.resolution.port)) {
+    notices.push(
+      `the --port option of the command line (${cliOption}) moves the dev server: the API reads the port that the dev server publishes, and FRONT_PORT=${cliOption} keeps the allowlist of the API on the same port when the publication is not there.`,
+    )
+  }
+
+  return { front, back, proxy, ignored, notices }
+}
+
+/**
+ * The lines of the report of the resolution.
+ *
+ * The report names the port of each side, the origin that decided it, and
+ * every declaration that did not apply.
+ */
+export function portReport(params: {
+  front: PortResolutionResult
+  back: PortResolutionResult
+  proxy: { target: string; source: string; origin: string }
+  ignored: RejectedDeclaration[]
+  notices?: string[]
+}): string[] {
+  const lines = [
+    `frontend-port: the frontend port is ${params.front.resolution.port} (origin: ${params.front.resolution.origin}).`,
+    `backend-port: the backend port is ${params.back.resolution.port} (origin: ${params.back.resolution.origin}).`,
+    `frontend-proxy: the proxy targets ${params.proxy.target} (origin: ${params.proxy.origin}).`,
+  ]
+
+  for (const entry of [...params.front.rejected, ...params.back.rejected, ...params.ignored]) {
+    lines.push(
+      `dev-port: the declaration of ${entry.name} in ${entry.file} ("${entry.value}") is ignored: ${entry.reason}.`,
+    )
+  }
+
+  for (const notice of params.notices ?? []) {
+    lines.push(`dev-port: ${notice}`)
+  }
+
+  return lines
+}

@@ -1,0 +1,294 @@
+<?php
+// SPDX-FileCopyrightText: 2026 DowarDev
+// SPDX-License-Identifier: AGPL-3.0-only
+
+namespace Tests\Unit;
+
+use PHPUnit\Framework\TestCase;
+
+require_once __DIR__.'/../../bootstrap/env-mode.php';
+require_once __DIR__.'/../../bootstrap/env-port.php';
+
+/**
+ * The chain of the ports (GitHub issue #62).
+ *
+ * The tests point the resolution at a directory of fixtures instead of the
+ * env files of the machine, so the chain is checked the same way on every
+ * machine, with the files the test writes.
+ */
+class ServerPortResolverTest extends TestCase
+{
+    private string $fixtureDir;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        $this->fixtureDir = sys_get_temp_dir().'/glitchvy-port-fixture-'.uniqid();
+
+        mkdir($this->fixtureDir.'/back', 0o777, true);
+        mkdir($this->fixtureDir.'/front', 0o777, true);
+
+        $this->clearShell();
+    }
+
+    protected function tearDown(): void
+    {
+        $this->clearShell();
+        $this->removeDirectory($this->fixtureDir);
+
+        parent::tearDown();
+    }
+
+    public function test_the_file_of_the_mode_decides_the_backend_port(): void
+    {
+        $this->writeEnv('back', '.env.development', "SERVER_PORT=4000\n");
+
+        $resolution = $this->backendPort();
+
+        $this->assertSame(4000, $resolution['port']);
+        $this->assertSame('mode-file', $resolution['source']);
+    }
+
+    public function test_the_shell_overrides_the_file_of_the_mode(): void
+    {
+        $this->writeEnv('back', '.env.development', "SERVER_PORT=4000\n");
+
+        putenv('BACK_PORT=9000');
+
+        $resolution = $this->backendPort();
+
+        $this->assertSame(9000, $resolution['port']);
+        $this->assertSame('shell', $resolution['source']);
+    }
+
+    public function test_the_generic_file_is_the_fallback_of_the_model(): void
+    {
+        $this->writeEnv('back', '.env', "SERVER_PORT=4100\n");
+
+        $resolution = $this->backendPort();
+
+        $this->assertSame(4100, $resolution['port']);
+        $this->assertSame('generic-file', $resolution['source']);
+    }
+
+    public function test_the_default_is_the_last_source(): void
+    {
+        $resolution = $this->backendPort();
+
+        $this->assertSame(8000, $resolution['port']);
+        $this->assertSame('default', $resolution['source']);
+    }
+
+    public function test_an_invalid_value_does_not_decide_the_port(): void
+    {
+        $this->writeEnv('back', '.env.development', "SERVER_PORT=4000\n");
+
+        putenv('BACK_PORT=not-a-port');
+
+        $resolution = $this->backendPort();
+
+        // The invalid declaration decides nothing: the next source of the
+        // chain decides, and the invalid one is reported.
+        $this->assertSame(4000, $resolution['port']);
+        $this->assertSame('mode-file', $resolution['source']);
+        $this->assertSame('BACK_PORT', $resolution['rejected'][0]['name']);
+        $this->assertSame('it is not a port', $resolution['rejected'][0]['reason']);
+    }
+
+    public function test_the_local_variants_never_decide_the_port(): void
+    {
+        $this->writeEnv('back', '.env.local', "SERVER_PORT=9999\n");
+        $this->writeEnv('back', '.env.development.local', "SERVER_PORT=9998\n");
+
+        $resolution = $this->backendPort();
+
+        $this->assertSame(8000, $resolution['port']);
+        $this->assertCount(2, $resolution['rejected']);
+
+        foreach ($resolution['rejected'] as $entry) {
+            $this->assertSame('SERVER_PORT', $entry['name']);
+            $this->assertStringContainsString('the port is declared in', $entry['reason']);
+        }
+    }
+
+    public function test_the_option_of_the_command_line_wins_and_is_reported(): void
+    {
+        $this->writeEnv('back', '.env.development', "SERVER_PORT=4000\n");
+
+        $resolution = $this->backendPort(['artisan', 'serve', '--port=8005']);
+
+        $this->assertSame(8005, $resolution['port']);
+        $this->assertSame('option', $resolution['source']);
+
+        // The option lives in the command of the server only: the frontend
+        // cannot see it, so the report says what to export.
+        $this->assertCount(1, $resolution['notices']);
+        $this->assertStringContainsString('BACK_PORT=8005', $resolution['notices'][0]);
+    }
+
+    public function test_the_command_is_recognized_after_the_global_options(): void
+    {
+        // The command is looked for semantically, not by its position.
+        $this->assertSame('serve', glitchvy_env_command(['artisan', '--env=production', 'serve', '--port=9000']));
+        $this->assertSame('serve', glitchvy_env_command(['artisan', '--env', 'production', 'serve']));
+        $this->assertSame('migrate', glitchvy_env_command(['artisan', '--env=production', 'migrate']));
+        $this->assertNull(glitchvy_env_command(['artisan']));
+    }
+
+    public function test_the_option_of_the_command_line_wins_after_the_global_options(): void
+    {
+        $this->writeEnv('back', '.env.development', "SERVER_PORT=4000\n");
+
+        $resolution = $this->backendPort(['artisan', '--env=production', 'serve', '--port=9000']);
+
+        $this->assertSame(9000, $resolution['port']);
+        $this->assertSame('option', $resolution['source']);
+    }
+
+    public function test_the_file_of_the_mode_decides_the_frontend_port(): void
+    {
+        $this->writeEnv('front', '.env.development', "FRONT_PORT=5174\n");
+
+        $resolution = $this->frontendPort();
+
+        $this->assertSame(5174, $resolution['port']);
+        $this->assertSame('mode-file', $resolution['source']);
+    }
+
+    public function test_the_shell_overrides_the_file_of_the_mode_of_the_frontend(): void
+    {
+        $this->writeEnv('front', '.env.development', "FRONT_PORT=5174\n");
+
+        putenv('FRONT_PORT=5180');
+
+        $resolution = $this->frontendPort();
+
+        $this->assertSame(5180, $resolution['port']);
+        $this->assertSame('shell', $resolution['source']);
+    }
+
+    public function test_the_frontend_ignores_the_generic_file_and_the_local_variants(): void
+    {
+        $this->writeEnv('front', '.env', "FRONT_PORT=6000\n");
+        $this->writeEnv('front', '.env.local', "FRONT_PORT=6001\n");
+
+        $resolution = $this->frontendPort();
+
+        $this->assertSame(5173, $resolution['port']);
+        $this->assertSame('default', $resolution['source']);
+        $this->assertCount(2, $resolution['rejected']);
+    }
+
+    public function test_the_publication_of_the_dev_server_decides_the_frontend_port(): void
+    {
+        $this->writeEnv('front', '.env.development', "FRONT_PORT=5174\n");
+
+        $resolution = glitchvy_frontend_port([
+            'frontDir' => $this->fixtureDir.'/front',
+            'mode' => 'development',
+            'published' => ['port' => 8105, 'host' => 'localhost', 'pid' => getmypid()],
+        ]);
+
+        // The publication is an observed value: the dev server took that
+        // port, so it beats the declared one.
+        $this->assertSame(8105, $resolution['port']);
+        $this->assertSame('published-frontend', $resolution['source']);
+    }
+
+    public function test_the_origin_of_the_frontend_follows_the_resolved_port(): void
+    {
+        $this->writeEnv('front', '.env.development', "FRONT_PORT=5174\n");
+        $this->writeEnv('back', '.env.development', "FRONTEND_URL=http://localhost:5173\n");
+
+        $front = $this->frontendPort();
+        $url = glitchvy_env_frontend_url($front, [
+            'backDir' => $this->fixtureDir.'/back',
+            'mode' => 'development',
+        ]);
+
+        // The origin of the allowlist names the port the SPA really
+        // serves, not the port a file declares.
+        $this->assertSame('http://localhost:5174', $url['url']);
+    }
+
+    public function test_the_origin_of_a_deployment_keeps_the_port_it_declares(): void
+    {
+        $this->writeEnv('front', '.env.development', "FRONT_PORT=5174\n");
+        $this->writeEnv('back', '.env.development', "FRONTEND_URL=https://admin.example\n");
+
+        $front = $this->frontendPort();
+        $url = glitchvy_env_frontend_url($front, [
+            'backDir' => $this->fixtureDir.'/back',
+            'mode' => 'development',
+        ]);
+
+        $this->assertSame('https://admin.example', $url['url']);
+    }
+
+    public function test_a_mode_of_local_names_no_file_that_decides(): void
+    {
+        // `local` is not a mode: the local variants never decide a port,
+        // so a request for that mode names no file that decides.
+        $this->assertNull(glitchvy_env_mode_name('local'));
+        $this->assertNull(glitchvy_env_mode_name(''));
+        $this->assertNull(glitchvy_env_mode_name('not a mode'));
+        $this->assertSame('development', glitchvy_env_mode_name('development'));
+    }
+
+    /**
+     * @param  array<int, string>  $argv
+     * @return array{port: int, source: string, origin: string, rejected: array<int, array{name: string, value: string, file: string, reason: string}>, notices: array<int, string>}
+     */
+    private function backendPort(array $argv = ['artisan']): array
+    {
+        return glitchvy_backend_port([
+            'backDir' => $this->fixtureDir.'/back',
+            'mode' => 'development',
+            'argv' => $argv,
+        ]);
+    }
+
+    /**
+     * @return array{port: int, source: string, origin: string, rejected: array<int, array{name: string, value: string, file: string, reason: string}>, notices: array<int, string>}
+     */
+    private function frontendPort(): array
+    {
+        return glitchvy_frontend_port([
+            'frontDir' => $this->fixtureDir.'/front',
+            'mode' => 'development',
+        ]);
+    }
+
+    private function writeEnv(string $dir, string $name, string $content): void
+    {
+        file_put_contents($this->fixtureDir.'/'.$dir.'/'.$name, $content);
+    }
+
+    private function clearShell(): void
+    {
+        foreach (['BACK_PORT', 'SERVER_PORT', 'FRONT_PORT'] as $name) {
+            putenv($name);
+            unset($_SERVER[$name], $_ENV[$name]);
+        }
+    }
+
+    private function removeDirectory(string $directory): void
+    {
+        if (! is_dir($directory)) {
+            return;
+        }
+
+        foreach (scandir($directory) ?: [] as $entry) {
+            if ($entry === '.' || $entry === '..') {
+                continue;
+            }
+
+            $path = $directory.'/'.$entry;
+
+            is_dir($path) ? $this->removeDirectory($path) : unlink($path);
+        }
+
+        rmdir($directory);
+    }
+}

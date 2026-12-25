@@ -1,0 +1,289 @@
+// SPDX-FileCopyrightText: 2026 DowarDev
+// SPDX-License-Identifier: AGPL-3.0-only
+
+import { describe, it, expect, beforeEach, afterEach } from 'vitest'
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+import { portReport, resolveDevPorts } from '../config/devPorts'
+import type { BackendPublication } from '../config/devRuntime'
+
+/**
+ * The chain of the ports (GitHub issue #62).
+ *
+ * The tests point the resolution at a directory of fixtures instead of the
+ * env files of the machine, so the chain is checked the same way on every
+ * machine, with the files the test writes.
+ */
+describe('the ports of the development', () => {
+  let repoRoot: string
+  let frontDir: string
+  let backDir: string
+
+  beforeEach(() => {
+    repoRoot = mkdtempSync(join(tmpdir(), 'glitchvy-ports-'))
+    frontDir = join(repoRoot, 'front')
+    backDir = join(repoRoot, 'back')
+
+    mkdirSync(frontDir)
+    mkdirSync(backDir)
+  })
+
+  afterEach(() => {
+    rmSync(repoRoot, { recursive: true, force: true })
+  })
+
+  function writeEnv(dir: string, name: string, content: string): void {
+    writeFileSync(join(dir, name), content)
+  }
+
+  function resolve(
+    shell: Record<string, string | undefined> = {},
+    argv: string[] = [],
+  ) {
+    return resolveDevPorts({
+      repoRoot,
+      frontDir,
+      backDir,
+      frontMode: 'development',
+      backMode: 'development',
+      shell,
+      argv,
+    })
+  }
+
+  it('lets the file of the mode decide the port of the frontend', () => {
+    writeEnv(frontDir, '.env.development', 'FRONT_PORT=5174\n')
+
+    const resolved = resolve()
+
+    expect(resolved.front.resolution.port).toBe(5174)
+    expect(resolved.front.resolution.source).toBe('mode-file')
+  })
+
+  it('lets the shell override the file of the mode', () => {
+    writeEnv(frontDir, '.env.development', 'FRONT_PORT=5174\n')
+
+    const resolved = resolve({ FRONT_PORT: '5180' })
+
+    expect(resolved.front.resolution.port).toBe(5180)
+    expect(resolved.front.resolution.source).toBe('shell')
+  })
+
+  it('never lets the generic file nor the local variants decide the frontend port', () => {
+    writeEnv(frontDir, '.env', 'FRONT_PORT=6000\n')
+    writeEnv(frontDir, '.env.local', 'FRONT_PORT=6001\n')
+    writeEnv(frontDir, '.env.development.local', 'FRONT_PORT=6002\n')
+
+    const resolved = resolve()
+
+    expect(resolved.front.resolution.port).toBe(5173)
+    expect(resolved.front.resolution.source).toBe('default')
+
+    const ignored = resolved.ignored.filter((entry) => entry.name === 'FRONT_PORT')
+
+    expect(ignored).toHaveLength(3)
+    expect(ignored.map((entry) => entry.file)).toEqual([
+      'front/.env',
+      'front/.env.local',
+      'front/.env.development.local',
+    ])
+  })
+
+  it('resolves the backend port with the chain of the issue', () => {
+    writeEnv(backDir, '.env', 'SERVER_PORT=4100\n')
+    writeEnv(backDir, '.env.development', 'SERVER_PORT=4000\n')
+
+    // The generic file is the fallback of the model.
+    expect(resolve().back.resolution.port).toBe(4000)
+    expect(resolve().back.resolution.source).toBe('mode-file')
+
+    // The exported variable of Laravel beats the file of the mode.
+    expect(resolve({ SERVER_PORT: '4200' }).back.resolution.port).toBe(4200)
+
+    // BACK_PORT beats the exported variable.
+    expect(
+      resolve({ BACK_PORT: '4300', SERVER_PORT: '4200' }).back.resolution.port,
+    ).toBe(4300)
+
+    // Without a file of the mode, the generic file decides.
+    rmSync(join(backDir, '.env.development'))
+    expect(resolve().back.resolution.port).toBe(4100)
+    expect(resolve().back.resolution.source).toBe('generic-file')
+
+    // Without any file, the default of Laravel decides.
+    rmSync(join(backDir, '.env'))
+    expect(resolve().back.resolution.port).toBe(8000)
+    expect(resolve().back.resolution.source).toBe('default')
+  })
+
+  it('lets an invalid value decide nothing', () => {
+    writeEnv(backDir, '.env.development', 'SERVER_PORT=4000\n')
+
+    const resolved = resolve({ BACK_PORT: 'not-a-port' })
+
+    expect(resolved.back.resolution.port).toBe(4000)
+    expect(resolved.back.resolution.source).toBe('mode-file')
+    expect(resolved.back.rejected[0]?.name).toBe('BACK_PORT')
+    expect(resolved.back.rejected[0]?.reason).toBe('it is not a port')
+  })
+
+  it('points the proxy at the resolved backend port', () => {
+    writeEnv(backDir, '.env.development', 'SERVER_PORT=4000\n')
+
+    const resolved = resolve()
+
+    expect(resolved.proxy.target).toBe('http://localhost:4000')
+    expect(resolved.proxy.source).toBe('resolved-backend-port')
+  })
+
+  it('lets an explicit proxy target of the shell win', () => {
+    writeEnv(backDir, '.env.development', 'SERVER_PORT=4000\n')
+
+    const resolved = resolve({ VITE_GLITCHVY_PROXY_TARGET: 'http://localhost:9999' })
+
+    expect(resolved.proxy.target).toBe('http://localhost:9999')
+    expect(resolved.proxy.source).toBe('shell')
+  })
+
+  it('reports a proxy target declared in a file as ignored', () => {
+    writeEnv(frontDir, '.env.development', 'VITE_GLITCHVY_PROXY_TARGET=http://localhost:8005\n')
+
+    const resolved = resolve()
+
+    expect(resolved.proxy.target).toBe('http://localhost:8000')
+
+    const ignored = resolved.ignored.filter(
+      (entry) => entry.name === 'VITE_GLITCHVY_PROXY_TARGET',
+    )
+
+    expect(ignored).toHaveLength(1)
+    expect(ignored[0]?.file).toBe('front/.env.development')
+  })
+
+  it('reports the option of the command line that the backend cannot see', () => {
+    const resolved = resolve({}, ['vite', '--port=8105'])
+
+    expect(resolved.notices).toHaveLength(1)
+    expect(resolved.notices[0]).toContain('FRONT_PORT=8105')
+  })
+
+  it('reports the ports, their origins and the ignored declarations', () => {
+    writeEnv(frontDir, '.env.local', 'FRONT_PORT=6001\n')
+    writeEnv(backDir, '.env.development', 'SERVER_PORT=4000\n')
+
+    const resolved = resolve()
+    const lines = portReport({
+      front: resolved.front,
+      back: resolved.back,
+      proxy: resolved.proxy,
+      ignored: resolved.ignored,
+      notices: resolved.notices,
+    })
+
+    expect(lines.some((line) => line.includes('the frontend port is 5173'))).toBe(true)
+    expect(lines.some((line) => line.includes('the backend port is 4000'))).toBe(true)
+    expect(lines.some((line) => line.includes('the proxy targets http://localhost:4000'))).toBe(
+      true,
+    )
+    expect(lines.some((line) => line.includes('front/.env.local'))).toBe(true)
+  })
+
+  it('reports a declaration that is invalid as rejected', () => {
+    writeEnv(frontDir, '.env.development', 'FRONT_PORT=not-a-port\n')
+
+    const resolved = resolve()
+
+    expect(resolved.front.rejected).toHaveLength(1)
+    expect(resolved.front.rejected[0]?.name).toBe('FRONT_PORT')
+    expect(resolved.front.rejected[0]?.file).toBe('front/.env.development')
+    expect(resolved.front.rejected[0]?.reason).toBe('it is not a port')
+  })
+})
+
+/**
+ * The publication of the running backend (GitHub issue #62).
+ *
+ * The backend can be started with a mode or a port that only its own
+ * command line names, so the two sides of the monorepo share the values
+ * it really uses through the runtime channel.
+ */
+describe('the publication of the running backend', () => {
+  let repoRoot: string
+  let frontDir: string
+  let backDir: string
+
+  const publication = (mode: string, port: number): BackendPublication => ({
+    mode,
+    port,
+    pid: process.pid,
+    startedAt: '2026-12-07T00:00:00+00:00',
+  })
+
+  beforeEach(() => {
+    repoRoot = mkdtempSync(join(tmpdir(), 'glitchvy-publication-'))
+    frontDir = join(repoRoot, 'front')
+    backDir = join(repoRoot, 'back')
+
+    mkdirSync(frontDir)
+    mkdirSync(backDir)
+  })
+
+  afterEach(() => {
+    rmSync(repoRoot, { recursive: true, force: true })
+  })
+
+  function writeEnv(dir: string, name: string, content: string): void {
+    writeFileSync(join(dir, name), content)
+  }
+
+  function resolve(
+    shell: Record<string, string | undefined> = {},
+    backendPublication: BackendPublication | null = null,
+  ) {
+    return resolveDevPorts({
+      repoRoot,
+      frontDir,
+      backDir,
+      frontMode: 'development',
+      backMode: 'development',
+      shell,
+      backendPublication,
+    })
+  }
+
+  it('decides the backend port, and the shell cannot move it', () => {
+    writeEnv(backDir, '.env.development', 'SERVER_PORT=4000\n')
+
+    const resolved = resolve({ BACK_PORT: '4300' }, publication('development', 8005))
+
+    expect(resolved.back.resolution.port).toBe(8005)
+    expect(resolved.back.resolution.source).toBe('published-backend')
+    expect(resolved.proxy.target).toBe('http://localhost:8005')
+  })
+
+  it('names the file of the mode that the publication names', () => {
+    writeEnv(backDir, '.env.production', 'SERVER_PORT=4000\n')
+    writeEnv(backDir, '.env.local', 'SERVER_PORT=9998\n')
+    writeEnv(backDir, '.env.production.local', 'SERVER_PORT=9999\n')
+
+    const resolved = resolve({}, publication('production', 8005))
+
+    const ignored = resolved.ignored.filter((entry) => entry.name === 'SERVER_PORT')
+
+    expect(ignored.map((entry) => entry.file)).toEqual([
+      'back/.env.local',
+      'back/.env.production.local',
+    ])
+  })
+
+  it('keeps the port of the model when there is no publication', () => {
+    writeEnv(backDir, '.env.development', 'SERVER_PORT=4000\n')
+
+    const resolved = resolve()
+
+    expect(resolved.back.resolution.port).toBe(4000)
+    expect(resolved.back.resolution.source).toBe('mode-file')
+  })
+})

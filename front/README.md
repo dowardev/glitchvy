@@ -27,21 +27,31 @@ pnpm install
 
 ### Development
 
-Start the Ionic dev server (recommended):
-
-```bash
-ionic s
-# or
-npx ionic serve
-```
-
-This starts the server on port **8100** (Ionic default).
-
-Alternatively, use Vite directly:
+Start the dev server:
 
 ```bash
 pnpm dev
 ```
+
+It listens on port **5173**, the port the file of the mode declares
+(`front/.env.development`) and the port `FRONT_PORT` in the shell overrides
+for one run.
+
+```bash
+FRONT_PORT=5174 pnpm dev   # → http://localhost:5174
+```
+
+The mode of the SPA is the mode of Vite (`--mode`): `front/.env.<mode>` is the
+file that decides its port, and `APP_ENV` never names it.
+
+The dev server publishes the port it really took in `.dev-runtime/` (ignored
+by git), so the API can name that origin in its allowlists even when the port
+came from a `--port` of the command.
+
+The Ionic CLI (`ionic s`) starts its own server on port 8100 with its own
+`--port`: that port lives in the command of that server only, so the API
+cannot name it in its allowlists. Use `pnpm dev` when the SPA has to talk to
+the API of this machine.
 
 ### Environment Variables
 
@@ -54,7 +64,8 @@ cp .env.example .env.local
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `VITE_GLITCHVY_API_URL` | `/api` | API base path (proxied in dev) |
-| `VITE_GLITCHVY_PROXY_TARGET` | `http://localhost:8000` | Laravel backend URL for Vite proxy |
+| `FRONT_PORT` | `5173` | The port of the dev server, in `front/.env.development`. `FRONT_PORT` in the shell overrides it for one run |
+| `VITE_GLITCHVY_PROXY_TARGET` | the resolved port of the API | The target of the proxy. It follows the resolved backend port; an explicit value in the shell wins for that run, the same variable in a file is reported as ignored |
 | `VITE_GLITCHVY_CSP_CONNECT_SRC` | `'self'` | `connect-src` of the production CSP. Add the API origin when the SPA is served from another host (e.g. `'self' https://errors.dowar.xyz`) |
 
 The SPA and the API must share a site: the session lives in an httpOnly cookie
@@ -63,8 +74,9 @@ exposes to the domain that set them. Serve the SPA from the same host as the
 API (or from a sibling subdomain) and proxy `/api` to it.
 
 The API treats the loopback interface as a first-party origin on **any**
-port, so the dev server can run on whatever port Ionic picks (8100 by default,
-a free one otherwise). A login from an origin the API does not know returns a
+port, and its allowlists name the origin the SPA really serves (the resolved
+frontend port), so a run that moves the frontend does not have to move the
+allowlists too. A login from an origin the API does not know returns a
 bearer token instead of a session, and the SPA — which only speaks the cookie
 session — answers `Unauthenticated` on its first data request. If the SPA is
 served from another host, add that host to `SANCTUM_STATEFUL_DOMAINS` in the
@@ -205,13 +217,13 @@ PATCH  /api/glitchvy/issues/{id}/status # Update the status of an issue
 
 ## Ionic CLI vs Vite
 
-**Use `ionic serve`** for development — it:
-- Runs Vite internally
-- Provides live reload
-- Handles Ionic-specific features
-- Uses port 8100 by default
+**Use `pnpm dev`** for development: it uses the port of the model (the file
+of the mode, with the shell overriding it), so the API and the SPA always
+agree on the port.
 
-**Use `pnpm dev`** only if you need direct Vite control (port 5174).
+`ionic serve` also runs Vite, but it starts the server on port 8100 with its
+own `--port`: the API cannot see that port, so the allowlists of the API do
+not name the origin the SPA serves.
 
 ## License
 
