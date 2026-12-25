@@ -45,7 +45,7 @@ if (rejectedMode !== undefined) {
   process.exit(1)
 }
 
-const backMode = backendEnvMode({ appEnv: process.env.APP_ENV })
+const backMode = backendEnvMode({ appEnv: process.env.APP_ENV, backDir })
 
 const resolved = resolveDevPorts({
   repoRoot,

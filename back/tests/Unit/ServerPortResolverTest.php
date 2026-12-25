@@ -226,6 +226,27 @@ class ServerPortResolverTest extends TestCase
         $this->assertSame('https://admin.example', $url['url']);
     }
 
+    public function test_the_mode_of_the_generic_file_decides_the_file_that_decides(): void
+    {
+        // The API runs in the mode the generic file declares, so the file
+        // of the development never decides the port of another mode: the
+        // port of the production is the one the generic file declares.
+        $this->writeEnv('back', '.env', "APP_ENV=production\nSERVER_PORT=4100\n");
+        $this->writeEnv('back', '.env.development', "SERVER_PORT=4000\n");
+
+        $resolution = $this->backendPortInItsOwnMode();
+
+        $this->assertSame(4100, $resolution['port']);
+        $this->assertSame('generic-file', $resolution['source']);
+    }
+
+    public function test_the_mode_comes_from_the_generic_file_when_nothing_else_names_it(): void
+    {
+        $this->writeEnv('back', '.env', "APP_ENV=production\n");
+
+        $this->assertSame('production', glitchvy_env_mode($this->fixtureDir.'/back'));
+    }
+
     public function test_a_mode_of_local_names_no_file_that_decides(): void
     {
         // `local` is not a mode: the local variants never decide a port,
@@ -250,6 +271,20 @@ class ServerPortResolverTest extends TestCase
     }
 
     /**
+     * The port of the backend in the mode that the backend really runs in.
+     *
+     * @param  array<int, string>  $argv
+     * @return array{port: int, source: string, origin: string, rejected: array<int, array{name: string, value: string, file: string, reason: string}>, notices: array<int, string>}
+     */
+    private function backendPortInItsOwnMode(array $argv = ['artisan']): array
+    {
+        return glitchvy_backend_port([
+            'backDir' => $this->fixtureDir.'/back',
+            'argv' => $argv,
+        ]);
+    }
+
+    /**
      * @return array{port: int, source: string, origin: string, rejected: array<int, array{name: string, value: string, file: string, reason: string}>, notices: array<int, string>}
      */
     private function frontendPort(): array
@@ -267,7 +302,7 @@ class ServerPortResolverTest extends TestCase
 
     private function clearShell(): void
     {
-        foreach (['BACK_PORT', 'SERVER_PORT', 'FRONT_PORT'] as $name) {
+        foreach (['BACK_PORT', 'SERVER_PORT', 'FRONT_PORT', 'APP_ENV'] as $name) {
             putenv($name);
             unset($_SERVER[$name], $_ENV[$name]);
         }

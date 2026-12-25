@@ -124,7 +124,7 @@ export default defineConfig(({ mode }) => {
   // the backend server uses, so the proxy can never point at a different
   // port than the one the server is actually listening on.
   const frontMode = envModeName(mode) ?? 'development'
-  const backMode = backendEnvMode({ appEnv: process.env.APP_ENV })
+  const backMode = backendEnvMode({ appEnv: process.env.APP_ENV, backDir })
 
   // The publication of the running backend: it names the mode and the
   // port that the server really uses, so the proxy follows it even when
@@ -212,7 +212,10 @@ export default defineConfig(({ mode }) => {
           // copies its options on every request, so the target that is
           // set here is the one the next request uses.
           configure(proxyServer, options) {
-            const web = proxyServer.web
+            // The handler of the proxy is invoked with its own server as
+            // the receiver: the proxy reads the state of that server, so
+            // the wrapper never detaches the handler from it.
+            const web = proxyServer.web.bind(proxyServer)
             const mutable = proxyServer as unknown as {
               web: (...args: Parameters<typeof proxyServer.web>) => void
             }

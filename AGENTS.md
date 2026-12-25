@@ -34,9 +34,10 @@ The rules that come with them:
 
 - The file of the mode decides, and **each side names its mode in its own
   way**: the SPA takes the mode of Vite (`--mode=production`, or the mode of
-  the command), and the API takes the mode of artisan (`--env=production`) or
-  of the environment (`APP_ENV=production`). `APP_ENV` never names the mode
-  of the SPA, and `--mode` never names the mode of the API.
+  the command), and the API takes the mode of artisan (`--env=production`), of
+  the environment (`APP_ENV=production`) or of the generic file of the backend
+  (`back/.env` declares `APP_ENV`). `APP_ENV` never names the mode of the
+  SPA, and `--mode` never names the mode of the API.
 - The mode of the API is the one that decides the file of the API, and the
   API publishes it: the SPA resolves the port of the API with the mode the
   API really runs in, never with its own.

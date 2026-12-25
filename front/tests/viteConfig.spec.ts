@@ -45,6 +45,29 @@ describe('the dev server of the frontend', () => {
     expect(typeof proxy['/api']?.configure).toBe('function')
   })
 
+  it('calls the handler of the proxy with its own server as the receiver', () => {
+    const proxy = resolved.server?.proxy as Record<string, ProxyOptions>
+
+    // The proxy reads the state of its own server when it handles a
+    // request, so the wrapper invokes the handler with that server as
+    // the receiver instead of detaching the handler from it.
+    let receiver: unknown = null
+
+    const options = { target: 'http://localhost:8321' } as ProxyOptions
+    const server = {
+      web(this: unknown) {
+        receiver = this
+      },
+    } as unknown as Parameters<NonNullable<ProxyOptions['configure']>>[0]
+
+    proxy['/api']?.configure?.(server, options)
+
+    const request = server.web as () => void
+    request()
+
+    expect(receiver).toBe(server)
+  })
+
   it('does not keep the port of a publication whose server died', () => {
     const runtimeDir = mkdtempSync(join(tmpdir(), 'glitchvy-runtime-'))
 

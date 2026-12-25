@@ -159,9 +159,10 @@ BACK_PORT=9000 FRONT_PORT=5174 pnpm dev:admin   # the proxy follows 9000
 
 - The file of the mode decides: `front/.env.development` and
   `back/.env.development`. Each side names its own mode: the SPA takes the
-  mode of Vite (`--mode`), the API takes the mode of artisan (`--env`) or of
-  the environment (`APP_ENV`). The generic `.env` and the local variants
-  (`.env.local`, `.env.development.local`) never decide a port: a
+  mode of Vite (`--mode`), the API takes the mode of artisan (`--env`), of
+  the environment (`APP_ENV`) or of the generic file of the backend
+  (`back/.env` declares `APP_ENV`). The generic `.env` and the local
+  variants (`.env.local`, `.env.development.local`) never decide a port: a
   declaration they hold is reported as ignored, never applied silently.
 - The shell wins over every file, for one run. An empty value counts as
   absent.

@@ -12,7 +12,9 @@
 | same language about the files.
 |
 | The mode comes from the `--env` option of the console, then from an
-| exported APP_ENV, and the fallback is the mode of the development.
+| exported APP_ENV, then from the APP_ENV of the generic env file (the
+| file that Laravel always loads, so it names the mode the API really
+| runs in), and the fallback is the mode of the development.
 |
 | `local` is NOT a mode: the local variants (.env.local and
 | .env.<mode>.local) never decide a port, so they never name the file that
@@ -91,14 +93,38 @@ if (! function_exists('glitchvy_env_mode_name')) {
     }
 
     /**
-     * The mode of the backend.
+     * The APP_ENV that the generic env file declares.
+     *
+     * The generic file is the file that Laravel always loads, so an
+     * APP_ENV declared there is the mode the API really runs in. The
+     * resolver runs BEFORE Laravel loads the env files, so it reads that
+     * declaration itself.
      */
-    function glitchvy_env_mode(): string
+    function glitchvy_env_mode_generic(string $dir): ?string
+    {
+        $declarations = glitchvy_env_read_declarations($dir.'/.env');
+
+        if (! isset($declarations['APP_ENV'])) {
+            return null;
+        }
+
+        return glitchvy_env_mode_name($declarations['APP_ENV']);
+    }
+
+    /**
+     * The mode of the backend.
+     *
+     * The generic env file is the last source of the mode: the API runs
+     * in the mode that file declares, so the file of the development
+     * never decides the port of another mode.
+     */
+    function glitchvy_env_mode(?string $dir = null): string
     {
         $argv = $_SERVER['argv'] ?? [];
 
         return glitchvy_env_mode_option(is_array($argv) ? $argv : [])
             ?? glitchvy_env_mode_exported()
+            ?? glitchvy_env_mode_generic($dir ?? dirname(__DIR__))
             ?? 'development';
     }
 

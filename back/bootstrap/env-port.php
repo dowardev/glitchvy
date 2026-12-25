@@ -177,7 +177,7 @@ if (! function_exists('glitchvy_env_port_valid')) {
     function glitchvy_backend_port(array $context = []): array
     {
         $backDir = $context['backDir'] ?? dirname(__DIR__);
-        $mode = $context['mode'] ?? glitchvy_env_mode();
+        $mode = $context['mode'] ?? glitchvy_env_mode($backDir);
         $modeFile = glitchvy_env_mode_file($backDir, $mode);
         $genericFile = $backDir.'/.env';
 
@@ -287,7 +287,7 @@ if (! function_exists('glitchvy_env_port_valid')) {
     function glitchvy_frontend_port(array $context = []): array
     {
         $frontDir = $context['frontDir'] ?? dirname(__DIR__, 2).'/front';
-        $mode = $context['mode'] ?? glitchvy_env_mode();
+        $mode = $context['mode'] ?? glitchvy_env_mode(dirname(__DIR__));
         $modeFile = glitchvy_env_mode_file($frontDir, $mode);
 
         $modeDeclarations = glitchvy_env_read_declarations($modeFile);
@@ -352,7 +352,7 @@ if (! function_exists('glitchvy_env_port_valid')) {
     function glitchvy_env_frontend_url(array $front, array $context = []): array
     {
         $backDir = $context['backDir'] ?? dirname(__DIR__);
-        $mode = $context['mode'] ?? glitchvy_env_mode();
+        $mode = $context['mode'] ?? glitchvy_env_mode($backDir);
 
         $candidates = [
             [

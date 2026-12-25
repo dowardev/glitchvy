@@ -166,12 +166,18 @@ export function resolveCliMode(argv: string[]): { mode: string; rejected?: strin
 
 /**
  * The mode of the backend, as the console of the backend sees it: the
- * process environment decides, and the default is the mode of the
- * development. The frontend follows it, so the proxy points at the port of
- * the backend that really runs.
+ * process environment decides, then the generic env file of the backend
+ * (the file that Laravel always loads, so it names the mode the API
+ * really runs in), and the default is the mode of the development. The
+ * frontend follows it, so the proxy points at the port of the backend
+ * that really runs.
  */
-export function backendEnvMode(params: { appEnv?: string }): string {
-  return envModeName(params.appEnv) ?? 'development'
+export function backendEnvMode(params: { appEnv?: string; backDir?: string }): string {
+  const declared = params.backDir
+    ? readEnvDeclarations({ file: join(params.backDir, '.env') }).APP_ENV
+    : undefined
+
+  return envModeName(params.appEnv) ?? envModeName(declared) ?? 'development'
 }
 
 /**
