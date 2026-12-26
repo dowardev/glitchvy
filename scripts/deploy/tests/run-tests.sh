@@ -49,6 +49,17 @@ skip() {
     echo "  [SKIP] $1"
 }
 
+# The grammar of the header of a function, written once and shared by the
+# extraction and by the check of isolation: the optional keyword
+# "function", the name of the function, the optional pair of parentheses
+# and the brace that opens the body. The name is a placeholder that the
+# caller replaces. The header of a top level function starts in the first
+# column, like the shell wants it.
+HEADER_GRAMMAR='^(function[[:space:]]+)?%s[[:space:]]*([(][[:space:]]*[)][[:space:]]*)?[{]'
+
+# The header of any function of a shell script.
+ANY_FUNCTION_HEADER="$(printf "$HEADER_GRAMMAR" '[A-Za-z_][A-Za-z0-9_]*')"
+
 # Extract one function from a shell script and load it in isolation, with
 # the logging helpers stubbed out. The names are a list, so a function and
 # the helpers it calls are loaded together.
@@ -77,12 +88,26 @@ load_function() {
 # fails loudly instead of loading it.
 extract_function() {
     local script="$1" name="$2" target="$3"
-    local chunk
+    local chunk own_pattern any_pattern
     chunk="$(mktemp)"
 
-    awk -v name="$name" '
+    # The header of a function comes in several shapes: the name with the
+    # parentheses, the name with a space before them, the keyword
+    # "function", and the name without parentheses. They all come from the
+    # grammar of the header, which the extraction and the check of
+    # isolation share.
+    own_pattern="$(printf "$HEADER_GRAMMAR" "$name")"
+    any_pattern="$ANY_FUNCTION_HEADER"
+
+    awk -v header_pattern="$own_pattern" '
+        # The state of the heredoc belongs to the extraction: the scan of
+        # a line opens the heredoc and the rule of the body closes it at
+        # its terminator. It is declared here, so that no other place
+        # owns it, and the scan of a line never runs while a heredoc is
+        # open.
+        BEGIN { heredoc = ""; heredoc_dash = 0 }
         function scan(line,   i, c, quote, out, word, rest, dash) {
-            out = 0; quote = ""; i = 1; heredoc = ""; heredoc_dash = 0
+            out = 0; quote = ""; i = 1
             while (i <= length(line)) {
                 c = substr(line, i, 1)
                 if (quote != "") {
@@ -125,20 +150,30 @@ extract_function() {
             }
             return out
         }
-        BEGIN { pattern = "^[[:space:]]*(function[[:space:]]+)?" name "[[:space:]]*\\([[:space:]]*\\)[[:space:]]*\\{|^[[:space:]]*function[[:space:]]+" name "[[:space:]]*\\{" }
-        !inside && $0 ~ pattern { inside = 1; depth = 0; body = "" }
-        inside {
-            body = body $0 "\n"
+        {
+            # The body of a heredoc is text, not code: the line is the
+            # body of the heredoc or its terminator, and it never opens
+            # an extraction.
             if (heredoc != "") {
-                # The body of the heredoc: it ends with its terminator.
                 term = $0
                 if (heredoc_dash) {
                     # The form with a dash strips the tabs of its terminator.
                     sub(/^\t+/, "", term)
                 }
                 if (term == heredoc) { heredoc = ""; heredoc_dash = 0 }
-            } else {
-                depth += scan($0)
+                if (inside) body = body $0 "\n"
+                next
+            }
+
+            # The header of the function opens the extraction, and it
+            # opens it only when the line is code.
+            if (!inside && $0 ~ header_pattern) { inside = 1; depth = 0; body = "" }
+
+            delta = scan($0)
+
+            if (inside) {
+                body = body $0 "\n"
+                depth += delta
                 if (depth <= 0) { inside = 0 }
             }
         }
@@ -147,12 +182,13 @@ extract_function() {
 
     # The header of a function comes in several shapes: the name with the
     # parentheses, the name with a space before them, the keyword
-    # "function", and any of them in an indented line.
-    local own_header="^[[:space:]]*(function[[:space:]]+)?$name[[:space:]]*\([[:space:]]*\)[[:space:]]*\{"
-    local own_header_keyword="^[[:space:]]*function[[:space:]]+$name[[:space:]]*\{"
-    local any_header="^[[:space:]]*(function[[:space:]]+)?[A-Za-z_][A-Za-z0-9_]*[[:space:]]*\([[:space:]]*\)[[:space:]]*\{|^[[:space:]]*function[[:space:]]+[A-Za-z_][A-Za-z0-9_]*[[:space:]]*\{"
+    # "function", and the name without parentheses. They all come from the
+    # grammar of the header, which the extraction and this check share.
+    local own_pattern any_pattern
+    own_pattern="$(printf "$HEADER_GRAMMAR" "$name")"
+    any_pattern="$ANY_FUNCTION_HEADER"
 
-    if ! grep -qE "$own_header" "$chunk" && ! grep -qE "$own_header_keyword" "$chunk"; then
+    if ! grep -qE "$own_pattern" "$chunk"; then
         echo "  [FAIL] the loader extracts '$name' in isolation" "not found in $script"
         rm -f "$chunk"
         return 1
@@ -161,7 +197,7 @@ extract_function() {
     # Only the requested function may reach the isolated file: any other
     # function header means that the extraction ran past its end.
     local others
-    others="$(grep -E "$any_header" "$chunk" | grep -vE "$own_header" | grep -vE "$own_header_keyword" || true)"
+    others="$(grep -E "$any_pattern" "$chunk" | grep -vE "$own_pattern" || true)"
     if [ -n "$others" ]; then
         echo "  [FAIL] the loader extracts '$name' in isolation" "it copied another function: $others"
         rm -f "$chunk"
@@ -1085,6 +1121,54 @@ if grep -q "sample_one()" "$loader_dir/isolated.sh" && grep -q "sample_two()" "$
     pass "the loader extracts every requested function"
 else
     fail "the loader extracts every requested function" "a requested function is missing"
+fi
+
+# The isolated file holds the requested functions and nothing else: the
+# number of headers it carries is the number of the requested names. This
+# is the end-to-end check of the ordinary path, and the case of the
+# heredoc with a dash below covers the other path.
+isolated_count="$(grep -cE "$ANY_FUNCTION_HEADER" "$loader_dir/isolated.sh" || true)"
+if [ "$isolated_count" = "2" ]; then
+    pass "the isolated file holds no other function"
+else
+    fail "the isolated file holds no other function" "it holds $isolated_count functions, expected 2"
+fi
+
+# The body of a heredoc is text: a line of it that looks like the header
+# of the function does not open the extraction, not even when the heredoc
+# comes before the function.
+printf '%s\n' \
+    'cat <<BODY' \
+    'text_one() {' \
+    'BODY' \
+    'text_one() {' \
+    '    echo "one"' \
+    '}' > "$loader_dir/text.sh"
+
+load_function "$loader_dir/text.sh" "text_one" "$loader_dir/text_isolated.sh"
+
+if grep -q "text_one" "$loader_dir/text_isolated.sh" && ! grep -q "BODY" "$loader_dir/text_isolated.sh"; then
+    pass "the loader ignores a header inside the body of a heredoc"
+else
+    fail "the loader ignores a header inside the body of a heredoc" "the extraction did not stay inside the function"
+fi
+
+# A function nested in the body of the extracted one belongs to it: it is
+# not a second function in the isolated file.
+printf '%s\n' \
+    'nested_one() {' \
+    '    helper() {' \
+    '        echo "helper"' \
+    '    }' \
+    '    echo "one"' \
+    '}' > "$loader_dir/nested.sh"
+
+load_function "$loader_dir/nested.sh" "nested_one" "$loader_dir/nested_isolated.sh"
+
+if grep -q "helper" "$loader_dir/nested_isolated.sh"; then
+    pass "the loader keeps the function nested in the extracted one"
+else
+    fail "the loader keeps the function nested in the extracted one" "the extraction did not reach the nested function"
 fi
 
 # The form with a dash lets its terminator be indented with tabs, and the
