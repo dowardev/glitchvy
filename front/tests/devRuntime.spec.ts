@@ -99,6 +99,70 @@ describe('the runtime channel of the development servers', () => {
     // And no source of the frontend writes that file: the only one that
     // names it is the module that reads it.
     expect(sourcesThatNameTheBackendPublication()).toEqual(['config/devRuntime.ts'])
+    expect(sourcesThatWriteTheBackendPublication()).toEqual([])
+  })
+
+  it('counts a real write of the publication as a second writer', () => {
+    // A write that names the path of the file by hand is a writer.
+    expect(
+      writesTheBackendPublication(`writeFileSync(join(root, 'backend.json'), '{}')`),
+    ).toBe(true)
+
+    // A write that carries the constant of the name is a writer.
+    expect(
+      writesTheBackendPublication(
+        `writeFileSync(join(root, BACKEND_PUBLICATION_FILE), '{}')`,
+      ),
+    ).toBe(true)
+
+    // A write through a variable that carries the publication is a writer.
+    expect(
+      writesTheBackendPublication(
+        [
+          "const file = join(root, '.dev-runtime', BACKEND_PUBLICATION_FILE)",
+          "writeFileSync(file, '{}')",
+        ].join('\n'),
+      ),
+    ).toBe(true)
+
+    // A comment that names the constant writes nothing.
+    expect(
+      writesTheBackendPublication(
+        [
+          '// the backend writes BACKEND_PUBLICATION_FILE',
+          "writeFileSync(join(root, 'other.json'), '{}')",
+        ].join('\n'),
+      ),
+    ).toBe(false)
+
+    // An identifier that only contains the name of the constant is not it.
+    expect(
+      writesTheBackendPublication(
+        `writeFileSync(join(root, MY_BACKEND_PUBLICATION_FILE), '{}')`,
+      ),
+    ).toBe(false)
+
+    // A re-export names the constant but writes nothing.
+    expect(
+      writesTheBackendPublication(
+        `export { BACKEND_PUBLICATION_FILE } from './devRuntime'`,
+      ),
+    ).toBe(false)
+
+    // A documentation string names the publication but writes nothing.
+    expect(
+      writesTheBackendPublication(
+        `const doc = 'the file BACKEND_PUBLICATION_FILE holds the mode'`,
+      ),
+    ).toBe(false)
+
+    // The write of the publication of the frontend is not a write of the
+    // publication of the backend.
+    expect(
+      writesTheBackendPublication(
+        `writeFileSync(join(root, FRONTEND_PUBLICATION_FILE), '{}')`,
+      ),
+    ).toBe(false)
   })
 
   it('publishes the port that the dev server really took', () => {
@@ -144,11 +208,35 @@ describe('the runtime channel of the development servers', () => {
 })
 
 /**
+ * The mention of the publication of the backend.
+ *
+ * The name of the constant counts with its word boundaries, so an
+ * identifier that only contains that text is not a mention of it, and
+ * the path of the file counts when it is written by hand.
+ */
+const MENTION_OF_THE_PUBLICATION = new RegExp(
+  `\\bBACKEND_PUBLICATION_FILE\\b|\\b${BACKEND_PUBLICATION_FILE.replace(/\./g, '\\.')}\\b`,
+)
+
+/**
+ * The calls of node that write a file.
+ */
+const WRITE_CALLS = [
+  'writeFileSync',
+  'writeFile',
+  'appendFileSync',
+  'appendFile',
+  'createWriteStream',
+  'renameSync',
+  'copyFileSync',
+]
+
+/**
  * The sources of the frontend that name the publication of the backend.
  *
- * The backend owns the writer of that file, so the frontend only reads it:
- * the only source of the package that names it is the module that reads
- * it.
+ * The backend owns the writer of that file, so the frontend only reads
+ * it: the only source of the package that names it is the module that
+ * reads it.
  *
  * The scan looks for the name of the constant and for its value, so a
  * second writer is seen whether it imports the constant or writes the
@@ -160,12 +248,7 @@ function sourcesThatNameTheBackendPublication(): string[] {
   const found: string[] = []
 
   for (const file of productionSources(frontRoot)) {
-    const contents = readFileSync(file, 'utf8')
-
-    if (
-      contents.includes('BACKEND_PUBLICATION_FILE') ||
-      contents.includes(BACKEND_PUBLICATION_FILE)
-    ) {
+    if (MENTION_OF_THE_PUBLICATION.test(readFileSync(file, 'utf8'))) {
       found.push(relative(frontRoot, file))
     }
   }
@@ -174,10 +257,111 @@ function sourcesThatNameTheBackendPublication(): string[] {
 }
 
 /**
+ * The sources of the frontend that write the publication of the backend.
+ *
+ * The backend owns that writer, so a source of the frontend that writes
+ * the file is a second implementation of the same protocol.
+ */
+function sourcesThatWriteTheBackendPublication(): string[] {
+  const frontRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..')
+  const found: string[] = []
+
+  for (const file of productionSources(frontRoot)) {
+    if (writesTheBackendPublication(readFileSync(file, 'utf8'))) {
+      found.push(relative(frontRoot, file))
+    }
+  }
+
+  return found.sort()
+}
+
+/**
+ * Whether a source writes the publication of the backend.
+ *
+ * A source writes the file when a write of it names the publication:
+ * the constant of its name, the path of the file by hand, or a variable
+ * that carries one of them. A source that only mentions the constant in
+ * a comment, in a re-export or in a documentation string writes nothing,
+ * so it is not a writer.
+ */
+function writesTheBackendPublication(contents: string): boolean {
+  const bound = variablesBoundToThePublication(contents)
+
+  for (const call of WRITE_CALLS) {
+    let index = contents.indexOf(`${call}(`)
+
+    while (index !== -1) {
+      const argumentsOfTheCall = argumentsOfCall(contents, index + call.length)
+
+      if (MENTION_OF_THE_PUBLICATION.test(argumentsOfTheCall)) {
+        return true
+      }
+
+      for (const name of bound) {
+        if (new RegExp(`\\b${name}\\b`).test(argumentsOfTheCall)) {
+          return true
+        }
+      }
+
+      index = contents.indexOf(`${call}(`, index + call.length)
+    }
+  }
+
+  return false
+}
+
+/**
+ * The variables that a source binds to the publication of the backend.
+ */
+function variablesBoundToThePublication(contents: string): Set<string> {
+  const bound = new Set<string>()
+  const pattern = new RegExp(
+    `(\\w+)\\s*=\\s*[^;\\n]*?(?:BACKEND_PUBLICATION_FILE|\\b${BACKEND_PUBLICATION_FILE.replace(/\./g, '\\.')}\\b)`,
+    'g',
+  )
+
+  for (const match of contents.matchAll(pattern)) {
+    bound.add(match[1])
+  }
+
+  return bound
+}
+
+/**
+ * The arguments of a call, from the parenthesis that opens it.
+ */
+function argumentsOfCall(contents: string, open: number): string {
+  let depth = 0
+
+  for (let index = open; index < contents.length; index += 1) {
+    if (contents[index] === '(') {
+      depth += 1
+    } else if (contents[index] === ')') {
+      depth -= 1
+
+      if (depth === 0) {
+        return contents.slice(open + 1, index)
+      }
+    }
+  }
+
+  return contents.slice(open + 1)
+}
+
+/**
  * The production sources of the frontend.
  *
- * The tests of the package are not production, and neither are the
- * installed dependencies nor the build of the SPA.
+ * The scan walks the whole package: the sources of the root of the
+ * package are production sources too, so the first call passes the root
+ * of the package and every directory of it.
+ *
+ * The directories left out are the ones that hold no source that the SPA
+ * ships: the installed dependencies (node_modules), the build of the SPA
+ * (dist), the coverage of the tests (coverage) and the tests of the
+ * package (tests).
+ *
+ * @param directory the directory to walk; the first call passes the root
+ * of the package.
  */
 function productionSources(directory: string): string[] {
   const ignored = new Set(['node_modules', 'dist', 'coverage', 'tests'])
