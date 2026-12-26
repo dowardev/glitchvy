@@ -2,9 +2,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { dirname, join, relative, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 
 import {
   BACKEND_PUBLICATION_FILE,
@@ -16,6 +24,8 @@ import {
 } from '../config/devRuntime'
 import * as devRuntime from '../config/devRuntime'
 
+import { captureDirectory } from './runtimeCaptures'
+
 /**
  * The runtime channel of the development servers (GitHub issue #62).
  *
@@ -23,8 +33,9 @@ import * as devRuntime from '../config/devRuntime'
  * of the backend and the port that a dev server really took. The other
  * side of the monorepo cannot see those values any other way.
  *
- * The tests point the channel at a directory of fixtures, so they never
- * read the publication of a run of the machine.
+ * The tests of the frontend never write the publication of the backend:
+ * they read the captures of the writer of the backend, so the protocol of
+ * that file has a single implementation.
  */
 describe('the runtime channel of the development servers', () => {
   let repoRoot: string
@@ -41,39 +52,42 @@ describe('the runtime channel of the development servers', () => {
     return join(repoRoot, '.dev-runtime', name)
   }
 
-  function rewritePublication(name: string, payload: Record<string, unknown>): void {
-    writeFileSync(publicationFile(name), JSON.stringify(payload))
-  }
-
-  /**
-   * The publication of the backend, written the way the backend writes it
-   * (back/bootstrap/env-runtime.php): the frontend only reads it, so the
-   * test writes the same protocol instead of using a second writer.
-   */
-  function writeBackendPublication(payload: Record<string, unknown>): string {
-    const file = publicationFile(BACKEND_PUBLICATION_FILE)
-
-    mkdirSync(dirname(file), { recursive: true })
-    writeFileSync(file, `${JSON.stringify(payload)}\n`)
-
-    return file
-  }
-
   it('reads the mode and the port that the backend published', () => {
-    const file = writeBackendPublication({
-      mode: 'production',
-      port: 8005,
-      pid: process.pid,
-      startedAt: '2026-12-07T00:00:00+00:00',
+    const publication = readBackendPublication({
+      repoRoot,
+      shell: { GLITCHVY_RUNTIME_DIR: captureDirectory('live') },
     })
 
-    expect(file).toBe(publicationFile(BACKEND_PUBLICATION_FILE))
+    expect(publication?.mode).toBe('development')
+    expect(publication?.port).toBe(8321)
+  })
 
-    const publication = readBackendPublication({ repoRoot })
+  it('ignores a publication of a process that is not alive', () => {
+    const publication = readBackendPublication({
+      repoRoot,
+      shell: { GLITCHVY_RUNTIME_DIR: captureDirectory('stale') },
+    })
 
-    expect(publication?.mode).toBe('production')
-    expect(publication?.port).toBe(8005)
-    expect(publication?.pid).toBe(process.pid)
+    // A file left behind by a server that died decides nothing.
+    expect(publication).toBeUndefined()
+  })
+
+  it('ignores a publication with a value that is not a port', () => {
+    const publication = readBackendPublication({
+      repoRoot,
+      shell: { GLITCHVY_RUNTIME_DIR: captureDirectory('invalid-port') },
+    })
+
+    expect(publication).toBeUndefined()
+  })
+
+  it('ignores a publication without a mode', () => {
+    const publication = readBackendPublication({
+      repoRoot,
+      shell: { GLITCHVY_RUNTIME_DIR: captureDirectory('without-mode') },
+    })
+
+    expect(publication).toBeUndefined()
   })
 
   it('has a single writer for the publication of the backend', () => {
@@ -81,6 +95,10 @@ describe('the runtime channel of the development servers', () => {
     // a second writer here would be a second implementation of the same
     // protocol.
     expect('publishBackendPublication' in devRuntime).toBe(false)
+
+    // And no source of the frontend writes that file: the only one that
+    // names it is the module that reads it.
+    expect(sourcesThatNameTheBackendPublication()).toEqual(['config/devRuntime.ts'])
   })
 
   it('publishes the port that the dev server really took', () => {
@@ -90,44 +108,6 @@ describe('the runtime channel of the development servers', () => {
 
     expect(publication?.port).toBe(8105)
     expect(publication?.host).toBe('localhost')
-  })
-
-  it('ignores a publication of a process that is not alive', () => {
-    writeBackendPublication({ mode: 'development', port: 8005, pid: process.pid })
-
-    rewritePublication(BACKEND_PUBLICATION_FILE, {
-      mode: 'development',
-      port: 8005,
-      pid: 2147483647,
-      startedAt: '2026-12-07T00:00:00+00:00',
-    })
-
-    // A file left behind by a server that died decides nothing.
-    expect(readBackendPublication({ repoRoot })).toBeUndefined()
-    expect(readFrontendPublication({ repoRoot })).toBeUndefined()
-  })
-
-  it('ignores a publication with a value that is not a port', () => {
-    writeBackendPublication({ mode: 'development', port: 8005, pid: process.pid })
-
-    rewritePublication(BACKEND_PUBLICATION_FILE, {
-      mode: 'development',
-      port: 0,
-      pid: process.pid,
-    })
-
-    expect(readBackendPublication({ repoRoot })).toBeUndefined()
-  })
-
-  it('ignores a publication without a mode', () => {
-    writeBackendPublication({ mode: 'development', port: 8005, pid: process.pid })
-
-    rewritePublication(BACKEND_PUBLICATION_FILE, {
-      port: 8005,
-      pid: process.pid,
-    })
-
-    expect(readBackendPublication({ repoRoot })).toBeUndefined()
   })
 
   it('ignores a file that is not a publication', () => {
@@ -162,3 +142,48 @@ describe('the runtime channel of the development servers', () => {
     expect(payload.pid).toBe(process.pid)
   })
 })
+
+/**
+ * The sources of the frontend that name the publication of the backend.
+ *
+ * The backend owns the writer of that file, so the frontend only reads it:
+ * the only source of the package that names it is the module that reads
+ * it.
+ */
+function sourcesThatNameTheBackendPublication(): string[] {
+  const frontRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..')
+  const found: string[] = []
+
+  for (const directory of ['config', 'src', 'scripts']) {
+    for (const file of sourceFiles(join(frontRoot, directory))) {
+      if (readFileSync(file, 'utf8').includes(BACKEND_PUBLICATION_FILE)) {
+        found.push(relative(frontRoot, file))
+      }
+    }
+  }
+
+  return found.sort()
+}
+
+/**
+ * The source files of a directory of the frontend.
+ */
+function sourceFiles(directory: string): string[] {
+  const files: string[] = []
+
+  for (const entry of readdirSync(directory)) {
+    const path = join(directory, entry)
+
+    if (statSync(path).isDirectory()) {
+      files.push(...sourceFiles(path))
+
+      continue
+    }
+
+    if (/\.(ts|vue|js)$/.test(entry)) {
+      files.push(path)
+    }
+  }
+
+  return files
+}

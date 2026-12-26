@@ -102,6 +102,11 @@ decides anything. Each side owns its own writer: the frontend publishes from
 TypeScript and the backend publishes from PHP, so the protocol of the file
 has one implementation per side.
 
+The tests of the SPA never write the publication of the API: they read the
+captures of the writer of the API (`back/tests/fixtures/runtime-channel/`),
+and a test of the API pins the shape of those captures against that writer,
+so the protocol of the file keeps a single implementation.
+
 ### The commands
 
 ```bash

@@ -17,7 +17,10 @@
  * Each side owns its own writer: the frontend publishes from this module
  * and the backend publishes from PHP (back/bootstrap/env-runtime.php).
  * There is one writer per side, so the protocol of the file cannot drift
- * between two implementations of it.
+ * between two implementations of it. The tests of this package never write
+ * the publication of the backend: they read the captures of that writer
+ * (back/tests/fixtures/runtime-channel/), whose shape a test of the backend
+ * pins against it.
  *
  * The directory is `.dev-runtime/` in the root of the monorepo, and git
  * ignores it: it holds the state of a run, not a source of the model. The

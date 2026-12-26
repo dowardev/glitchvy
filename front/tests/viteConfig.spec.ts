@@ -2,12 +2,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { describe, it, expect, vi } from 'vitest'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
 import type { ProxyOptions, UserConfig } from 'vite'
 
 import viteConfig from '../vite.config'
+
+import { captureDirectory } from './runtimeCaptures'
 
 /**
  * The dev server of the frontend (GitHub issue #62).
@@ -69,19 +68,16 @@ describe('the dev server of the frontend', () => {
   })
 
   it('does not keep the port of a publication whose server died', () => {
-    const runtimeDir = mkdtempSync(join(tmpdir(), 'glitchvy-runtime-'))
-
-    vi.stubEnv('GLITCHVY_RUNTIME_DIR', runtimeDir)
+    // The captures of the channel: the payloads that the writer of the
+    // backend produces. The frontend never writes that publication, so the
+    // protocol of the file has a single implementation.
+    vi.stubEnv('GLITCHVY_RUNTIME_DIR', captureDirectory('live'))
 
     // The dev server reads the shell before the env files of the project,
     // so the test does the same: an explicit target of the shell decides.
     vi.stubEnv('VITE_GLITCHVY_PROXY_TARGET', undefined)
 
     try {
-      const publication = { mode: 'development', port: 8321, pid: process.pid }
-
-      writeFileSync(join(runtimeDir, 'backend.json'), JSON.stringify(publication))
-
       const config = viteConfig({ command: 'serve', mode: 'development' }) as UserConfig
       const proxy = config.server?.proxy as Record<string, ProxyOptions>
 
@@ -89,7 +85,7 @@ describe('the dev server of the frontend', () => {
       expect(String(proxy['/api']?.target)).toBe('http://localhost:8321')
 
       // The server that published it dies: the target of the model decides.
-      writeFileSync(join(runtimeDir, 'backend.json'), JSON.stringify({ ...publication, pid: 4194303 }))
+      vi.stubEnv('GLITCHVY_RUNTIME_DIR', captureDirectory('stale'))
 
       const options = { target: 'http://localhost:8321' } as ProxyOptions
       const server = { web: () => {} } as unknown as Parameters<NonNullable<ProxyOptions['configure']>>[0]
@@ -103,7 +99,6 @@ describe('the dev server of the frontend', () => {
       expect(options.target).toMatch(/^http:\/\/localhost:\d+$/)
     } finally {
       vi.unstubAllEnvs()
-      rmSync(runtimeDir, { recursive: true, force: true })
     }
   })
 })

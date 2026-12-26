@@ -105,6 +105,69 @@ class DevRuntimeTest extends TestCase
         $this->assertNull(glitchvy_runtime_backend_publication());
     }
 
+    public function test_the_capture_of_a_running_server_is_honored(): void
+    {
+        putenv('GLITCHVY_RUNTIME_DIR='.$this->captureDirectory('live'));
+
+        $publication = glitchvy_runtime_backend_publication();
+
+        $this->assertIsArray($publication);
+        $this->assertSame('development', $publication['mode']);
+        $this->assertSame(8321, $publication['port']);
+    }
+
+    public function test_the_capture_of_a_dead_server_decides_nothing(): void
+    {
+        putenv('GLITCHVY_RUNTIME_DIR='.$this->captureDirectory('stale'));
+
+        $this->assertNull(glitchvy_runtime_backend_publication());
+    }
+
+    public function test_the_invalid_captures_decide_nothing(): void
+    {
+        foreach (['invalid-port', 'without-mode'] as $capture) {
+            putenv('GLITCHVY_RUNTIME_DIR='.$this->captureDirectory($capture));
+
+            $this->assertNull(glitchvy_runtime_backend_publication());
+        }
+    }
+
+    public function test_the_captures_have_the_shape_that_the_backend_publishes(): void
+    {
+        $file = glitchvy_runtime_publish_backend('development', 8321);
+
+        $published = json_decode((string) file_get_contents($file), true);
+
+        $this->assertIsArray($published);
+
+        // The captures stand for what the writer publishes, so they carry
+        // the same fields, in the same order and with the same types. A
+        // capture that drifts away from the writer is a second protocol.
+        foreach (['live', 'stale'] as $capture) {
+            $fixture = $this->capture($capture);
+
+            $this->assertSame(
+                array_keys($published),
+                array_keys($fixture),
+                'the capture '.$capture.' carries the fields that the backend publishes',
+            );
+
+            foreach ($published as $field => $value) {
+                $this->assertSame(
+                    gettype($value),
+                    gettype($fixture[$field]),
+                    'the field '.$field.' of the capture '.$capture.' has the type that the backend publishes',
+                );
+            }
+        }
+    }
+
+    public function test_the_captures_name_a_process_that_is_alive_or_a_process_that_is_gone(): void
+    {
+        $this->assertTrue(glitchvy_runtime_process_alive($this->capture('live')['pid']));
+        $this->assertFalse(glitchvy_runtime_process_alive($this->capture('stale')['pid']));
+    }
+
     public function test_the_frontend_publication_names_the_port_it_took(): void
     {
         glitchvy_runtime_write($this->runtimeFile('frontend.json'), [
@@ -219,6 +282,32 @@ class DevRuntimeTest extends TestCase
     private function runtimeFile(string $name): string
     {
         return $this->fixtureDir.'/runtime/'.$name;
+    }
+
+    /**
+     * The directory of a capture of the channel.
+     */
+    private function captureDirectory(string $capture): string
+    {
+        return __DIR__.'/../fixtures/runtime-channel/'.$capture;
+    }
+
+    /**
+     * The payload of a capture of the channel.
+     *
+     * @return array<string, mixed>
+     */
+    private function capture(string $capture): array
+    {
+        $contents = file_get_contents($this->captureDirectory($capture).'/backend.json');
+
+        $this->assertIsString($contents);
+
+        $decoded = json_decode($contents, true);
+
+        $this->assertIsArray($decoded);
+
+        return $decoded;
     }
 
     private function removeDirectory(string $directory): void
