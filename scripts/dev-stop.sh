@@ -108,11 +108,23 @@ dev_server_matches_argv() {
         case "$token" in
             */vite/bin/vite.js|*/node_modules/.bin/vite)
                 # A build is a task, not a server: it must survive the stop.
+                #
+                # The command of vite is the first argument that is neither
+                # an option nor the value of an option: `vite build` is a
+                # build, and `vite --mode build` is the development server
+                # whose mode is named "build".
                 shift
 
                 while [ "$#" -gt 0 ]; do
-                    [ "$1" = "build" ] && return 1
-                    shift
+                    case "$1" in
+                        --mode|-m|--config|-c|--base|-b|--logLevel|-l|--outDir|--port|-p|--host|--open|--ssr)
+                            shift 2 || shift || break
+                            continue
+                            ;;
+                        -*) shift ;;
+                        build) return 1 ;;
+                        *) return 0 ;;
+                    esac
                 done
 
                 return 0

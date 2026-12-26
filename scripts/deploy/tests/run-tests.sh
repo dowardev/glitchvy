@@ -1000,6 +1000,10 @@ assert_matches "recognizes the frontend server through the bin of the package" n
 assert_not_matches "ignores a queue worker" php artisan queue:work
 assert_not_matches "ignores the console without a command" php artisan
 assert_not_matches "ignores a build of the frontend" node "$REPO_ROOT/front/node_modules/vite/bin/vite.js" build
+assert_not_matches "ignores a build of the frontend with a mode" node "$REPO_ROOT/front/node_modules/vite/bin/vite.js" build --mode production
+assert_matches "recognizes the frontend server whose mode is named build" node "$REPO_ROOT/front/node_modules/vite/bin/vite.js" --mode build
+assert_matches "recognizes the frontend server whose mode is a separate option" node "$REPO_ROOT/front/node_modules/vite/bin/vite.js" --mode production
+assert_matches "recognizes the frontend server with the mode of the package" node "$REPO_ROOT/front/node_modules/vite/bin/vite.js" --config vite.config.ts
 assert_not_matches "ignores a process that only mentions the backend server" grep -rn "artisan serve" .
 assert_not_matches "ignores a process that only mentions the frontend server" grep -rn "vite/bin/vite.js" .
 assert_not_matches "ignores the shell that runs the server" bash -c "php artisan serve"
