@@ -66,3 +66,8 @@ lerna-debug.log*
 
 # ODD task notes stay local-only
 odd/
+
+# The runtime channel of the development servers (GitHub issue #62): the
+# state of a run (the mode and the port that a server really uses), not a
+# source of the model.
+.dev-runtime/

@@ -1,0 +1,297 @@
+#!/usr/bin/env bash
+#
+# Stop the development servers of THIS repository.
+#
+# The model of the development ports (GitHub issue #62): the env file of the
+# mode decides the port and the shell overrides it for one run, so the port
+# a server listens on can differ from one run to the next. This script
+# therefore stops the servers by PROCESS, never by port: it only stops the
+# processes whose working directory is inside this repository AND whose
+# arguments name the entrypoint of a development server, so a foreign
+# process, or a process of this repository that merely mentions those names
+# (a grep, an editor, a test), is never touched.
+#
+# The ports it reports are resolved through the same resolvers the servers
+# use (front/config/devPorts.ts through front/scripts/dev-ports.ts, and
+# back/bootstrap/env-port.php), so the script names the ports of the run it
+# is stopping.
+#
+# Usage:
+#   bash scripts/dev-stop.sh            # stop the dev servers of this repo
+#   bash scripts/dev-stop.sh --dry-run  # only report what it would stop
+#
+set -u
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
+FRONT_DIR="$ROOT_DIR/front"
+BACK_DIR="$ROOT_DIR/back"
+
+DRY_RUN=false
+
+if [ "${1:-}" = "--dry-run" ]; then
+    DRY_RUN=true
+fi
+
+log() {
+    printf '%s\n' "$*"
+}
+
+# The port of the frontend, resolved by the resolver of the frontend.
+#
+# The publication of the dev server wins: the port it really took is the
+# one the run uses, even when the command line of the dev server named a
+# port that the files do not.
+frontend_port() {
+    if ! command -v node > /dev/null 2>&1; then
+        return 1
+    fi
+
+    local published
+    published="$(node "$FRONT_DIR/scripts/dev-ports.ts" 2> /dev/null \
+        | grep -E '"frontPublishedPort"' \
+        | grep -oE '[0-9]+' \
+        | head -1)"
+
+    if [ -n "$published" ]; then
+        printf '%s\n' "$published"
+        return 0
+    fi
+
+    node "$FRONT_DIR/scripts/dev-ports.ts" 2> /dev/null \
+        | grep -E '"frontPort"' \
+        | grep -oE '[0-9]+' \
+        | head -1
+}
+
+# The port of the backend, resolved by the resolver of the backend.
+#
+# The publication of the running backend wins: it names the port that the
+# server really took, even when the command line named one that the files
+# do not.
+backend_port() {
+    if ! command -v php > /dev/null 2>&1; then
+        return 1
+    fi
+
+    php -r '
+        require $argv[1] . "/back/bootstrap/env-mode.php";
+        require $argv[1] . "/back/bootstrap/env-port.php";
+        require $argv[1] . "/back/bootstrap/env-runtime.php";
+        $published = glitchvy_runtime_backend_publication();
+        if ($published !== null) {
+            echo $published["port"];
+            return;
+        }
+        $back = glitchvy_backend_port();
+        echo $back["port"];
+    ' "$ROOT_DIR" 2> /dev/null
+}
+
+# Whether the arguments of a process name a development server.
+#
+# The backend server runs the artisan entrypoint with the "serve" command
+# (the command is detected semantically, like the resolver of the backend
+# detects it: the first argument that is not an option). The frontend
+# server runs the vite entrypoint with node.
+#
+# The arguments are read one by one: a process that only mentions those
+# names (a grep, an editor, a shell that runs one) is not a server, so it
+# is never stopped.
+dev_server_matches_argv() {
+    local token command=""
+
+    while [ "$#" -gt 0 ]; do
+        token="$1"
+
+        # The frontend server: node runs the vite entrypoint.
+        case "$token" in
+            */vite/bin/vite.js|*/node_modules/.bin/vite)
+                # A build is a task, not a server: it must survive the stop.
+                #
+                # The command of vite is the first argument that is neither
+                # an option nor the value of an option: `vite build` is a
+                # build, and `vite --mode build` is the development server
+                # whose mode is named "build".
+                shift
+
+                while [ "$#" -gt 0 ]; do
+                    case "$1" in
+                        --mode|-m|--config|-c|--base|-b|--logLevel|-l|--outDir|--port|-p|--host|--open|--ssr)
+                            shift 2 || shift || break
+                            continue
+                            ;;
+                        -*) shift ;;
+                        build) return 1 ;;
+                        *) return 0 ;;
+                    esac
+                done
+
+                return 0
+                ;;
+        esac
+
+        # The backend server: php runs the artisan entrypoint.
+        if [ "$(basename -- "$token")" = "artisan" ]; then
+            shift
+
+            while [ "$#" -gt 0 ]; do
+                token="$1"
+
+                # An option of the console. The only one that takes a value
+                # apart from it is --env.
+                if [ "$token" = "--env" ]; then
+                    shift 2 || shift || break
+                    continue
+                fi
+
+                case "$token" in
+                    -*) shift ;;
+                    *)
+                        command="$token"
+                        break
+                        ;;
+                esac
+            done
+
+            [ "$command" = "serve" ] && return 0
+
+            return 1
+        fi
+
+        shift
+    done
+
+    return 1
+}
+
+# The pids of the development servers of this repository.
+#
+# A process belongs to this repository when its working directory is inside
+# it, and it is a development server when its arguments name the entrypoint
+# of a dev server with the command that starts it.
+dev_server_pids() {
+    local pid cwd exe
+    local -a argv
+
+    for pid in /proc/[0-9]*; do
+        pid="${pid#/proc/}"
+
+        [ "$pid" = "$$" ] && continue
+        [ "$pid" = "$PPID" ] && continue
+        [ -r "/proc/$pid/cmdline" ] || continue
+
+        argv=()
+        mapfile -d '' -t argv < "/proc/$pid/cmdline" 2> /dev/null || true
+
+        [ "${#argv[@]}" -gt 0 ] || continue
+
+        # Never stop the script itself, nor the shell that runs it.
+        case "${argv[*]}" in
+            *dev-stop.sh*) continue ;;
+        esac
+
+        # A shell that merely mentions the entrypoint is not the server:
+        # `bash -c 'php artisan serve'` is a wrapper around one, and the
+        # server itself is already matched by its own arguments.
+        exe="$(readlink -f "/proc/$pid/exe" 2> /dev/null || echo '')"
+        case "$(basename "$exe")" in
+            bash|sh|dash|zsh|ksh|fish) continue ;;
+        esac
+
+        dev_server_matches_argv "${argv[@]}" || continue
+
+        cwd="$(readlink -f "/proc/$pid/cwd" 2> /dev/null || echo '')"
+
+        case "$cwd" in
+            "$ROOT_DIR" | "$ROOT_DIR"/*) printf '%s\n' "$pid" ;;
+        esac
+    done
+}
+
+# The command line of a pid, for the report.
+pid_command() {
+    tr '\0' ' ' < "/proc/$1/cmdline" 2> /dev/null | sed -E 's/[[:space:]]+$//'
+}
+
+stop_pids() {
+    local pid="$1"
+    local command_line
+    command_line="$(pid_command "$pid")"
+
+    if [ "$DRY_RUN" = true ]; then
+        log "  would stop pid $pid: $command_line"
+        return 0
+    fi
+
+    # A polite signal first: the dev servers shut down their watchers on
+    # SIGTERM. The hard signal is the fallback for a process that ignores it.
+    if kill -TERM "$pid" 2> /dev/null; then
+        local waited=0
+
+        while kill -0 "$pid" 2> /dev/null && [ "$waited" -lt 50 ]; do
+            sleep 0.1
+            waited=$((waited + 1))
+        done
+
+        if kill -0 "$pid" 2> /dev/null; then
+            kill -KILL "$pid" 2> /dev/null
+            log "  stopped pid $pid (SIGKILL): $command_line"
+            return 0
+        fi
+
+        log "  stopped pid $pid: $command_line"
+        return 0
+    fi
+
+    log "  could not signal pid $pid: $command_line"
+    return 1
+}
+
+log "Stopping the development servers of $(basename "$ROOT_DIR")"
+
+resolved_front_port="$(frontend_port || true)"
+resolved_back_port="$(backend_port || true)"
+
+if [ -n "$resolved_front_port" ] || [ -n "$resolved_back_port" ]; then
+    log "  the frontend port of the run: ${resolved_front_port:-unknown}"
+    log "  the backend port of the run: ${resolved_back_port:-unknown}"
+fi
+
+# The exit status of the script.
+#
+# A server that could not be signaled is a failure: the script says so and
+# exits with an error, so an automated run can retry instead of believing
+# that the servers are gone.
+stop_exit_code() {
+    local stopped="$1" failed="$2"
+
+    if [ "$failed" -gt 0 ]; then
+        printf '1\n'
+        return 1
+    fi
+
+    printf '0\n'
+    return 0
+}
+
+stopped=0
+failed=0
+
+for pid in $(dev_server_pids); do
+    if stop_pids "$pid"; then
+        stopped=$((stopped + 1))
+    else
+        failed=$((failed + 1))
+    fi
+done
+
+if [ "$stopped" -eq 0 ] && [ "$failed" -eq 0 ]; then
+    log "  no development server of this repository is running"
+fi
+
+if [ "$failed" -gt 0 ]; then
+    log "  $failed development server(s) could not be stopped: they are still running"
+fi
+
+exit "$(stop_exit_code "$stopped" "$failed")"

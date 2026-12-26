@@ -3,9 +3,19 @@
 import vue from '@vitejs/plugin-vue'
 import { fileURLToPath } from 'node:url'
 import { dirname, resolve } from 'node:path'
-import { defineConfig, loadEnv } from 'vite'
+import { defineConfig, loadEnv, type ViteDevServer } from 'vite'
+
+import { backendEnvMode, envModeName } from './config/envMode.ts'
+import { portReport, resolveDevPorts } from './config/devPorts.ts'
+import {
+  publishFrontendPublication,
+  readBackendPublication,
+  removePublication,
+} from './config/devRuntime.ts'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
+const repoRoot = resolve(__dirname, '..')
+const backDir = resolve(repoRoot, 'back')
 
 // Content Security Policy for production builds. The admin SPA used to
 // ship without one, which made any XSS able to run inline script. The
@@ -53,14 +63,128 @@ function contentSecurityPolicy(connectSrc: string) {
   }
 }
 
+// The publication of the dev server (GitHub issue #62).
+//
+// The dev server can take a port that only its own command line names
+// (`--port`), and the API cannot see that command line. The dev server
+// therefore publishes the port it really took, and the API reads it to
+// name the origin that the SPA really serves.
+//
+// The publication lives in the runtime directory of the monorepo, which
+// git ignores, and it is removed when the server stops: a publication of
+// a server that died never decides anything.
+function devRuntimePublication(options: { repoRoot: string }) {
+  return {
+    name: 'glitchvy-dev-runtime',
+    apply: 'serve' as const,
+    configureServer(server: ViteDevServer) {
+      const httpServer = server.httpServer
+
+      if (!httpServer) {
+        return
+      }
+
+      httpServer.once('listening', () => {
+        const address = httpServer.address()
+
+        if (typeof address !== 'object' || address === null) {
+          return
+        }
+
+        const host = server.config.server.host
+        const file = publishFrontendPublication({
+          repoRoot: options.repoRoot,
+          shell: process.env,
+          port: address.port,
+          host: typeof host === 'string' ? host : host === true ? '0.0.0.0' : 'localhost',
+        })
+
+        const remove = () => {
+          removePublication(file)
+        }
+
+        httpServer.once('close', remove)
+        process.once('exit', remove)
+      })
+    },
+  }
+}
+
 // https://vitejs.dev/config/
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '')
+
+  // The model of the development ports (GitHub issue #62): one file per
+  // mode decides the port, the shell overrides the file for one run, and
+  // the dev server, the proxy, the stop script and the documentation read
+  // the port through the same resolver.
+  //
+  // The frontend port comes from `front/.env.<mode>` (the shell overrides
+  // it with FRONT_PORT). The backend port is resolved with the same model
+  // the backend server uses, so the proxy can never point at a different
+  // port than the one the server is actually listening on.
+  const frontMode = envModeName(mode) ?? 'development'
+  const backMode = backendEnvMode({ appEnv: process.env.APP_ENV, backDir })
+
+  // The publication of the running backend: it names the mode and the
+  // port that the server really uses, so the proxy follows it even when
+  // the command line of the backend named a port that the files do not.
+  const backendPublication = readBackendPublication({
+    repoRoot,
+    shell: process.env,
+  })
+
+  const { front, back, proxy, ignored, notices } = resolveDevPorts({
+    repoRoot,
+    frontDir: __dirname,
+    backDir,
+    frontMode,
+    backMode,
+    shell: process.env,
+    argv: process.argv,
+    backendPublication,
+  })
+
+  // The target of the model: the port that the tooling resolves without
+  // the publication. A publication of a server that died decides nothing.
+  const modelTarget = resolveDevPorts({
+    repoRoot,
+    frontDir: __dirname,
+    backDir,
+    frontMode,
+    backMode,
+    shell: process.env,
+    argv: process.argv,
+    backendPublication: null,
+  }).proxy.target
+
+  // The target of the proxy is resolved again on every request: the
+  // publication of the backend can appear (or change) while the dev
+  // server runs. An explicit target of the shell wins for that run.
+  const resolveProxyTarget = (): string => {
+    if (proxy.source === 'shell') {
+      return proxy.target
+    }
+
+    const published = readBackendPublication({
+      repoRoot,
+      shell: process.env,
+    })
+
+    return published ? `http://localhost:${published.port}` : modelTarget
+  }
+
+  if (!process.env.VITEST) {
+    for (const line of portReport({ front, back, proxy, ignored, notices })) {
+      console.log(line)
+    }
+  }
 
   return {
     plugins: [
       vue(),
       contentSecurityPolicy(env.VITE_GLITCHVY_CSP_CONNECT_SRC || "'self'"),
+      devRuntimePublication({ repoRoot }),
     ],
     resolve: {
       alias: {
@@ -68,15 +192,39 @@ export default defineConfig(({ mode }) => {
       },
     },
     server: {
+      // The port of the dev server comes from the resolver: the env file
+      // of the mode decides it, the shell overrides it for one run, and
+      // the default of Vite (5173) is the fallback.
+      port: front.resolution.port,
+      // An occupied port fails loudly instead of silently moving to the
+      // next one: the port of the file is a decision, not a suggestion.
+      strictPort: true,
       // Proxy the whole /api tree to the Laravel backend so the SPA can
-      // call the SaaS API without CORS in dev. The dev server port itself
-      // comes from `ionic s -p=N` (handled by the Ionic CLI's built-in
-      // vue-vite handler), not from this config.
+      // call the SaaS API without CORS in dev. The target is the backend
+      // port resolved by the same resolver, so it can never disagree with
+      // the server that is actually running.
       proxy: {
         '/api': {
-          target: env.VITE_GLITCHVY_PROXY_TARGET || 'http://localhost:8000',
+          target: proxy.target,
           changeOrigin: true,
           secure: false,
+          // The target is resolved again on every request: the proxy
+          // copies its options on every request, so the target that is
+          // set here is the one the next request uses.
+          configure(proxyServer, options) {
+            // The handler of the proxy is invoked with its own server as
+            // the receiver: the proxy reads the state of that server, so
+            // the wrapper never detaches the handler from it.
+            const web = proxyServer.web.bind(proxyServer)
+            const mutable = proxyServer as unknown as {
+              web: (...args: Parameters<typeof proxyServer.web>) => void
+            }
+
+            mutable.web = (...args) => {
+              options.target = resolveProxyTarget()
+              web(...args)
+            }
+          },
         },
       },
     },

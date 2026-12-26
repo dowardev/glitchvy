@@ -491,7 +491,11 @@ configure_backend() {
         local default_app_name default_app_url default_frontend_url default_db_connection
         default_app_name="${prev_app_name:-$(grep -E "^APP_NAME=" "$example_file" | cut -d= -f2- | tr -d '"' || echo "Glitchvy")}"
         default_app_url="${prev_app_url:-$(grep -E "^APP_URL=" "$example_file" | cut -d= -f2- || echo "http://localhost:8000")}"
-        default_frontend_url="${prev_frontend_url:-$(grep -E "^FRONTEND_URL=" "$example_file" | cut -d= -f2- || echo "http://localhost:8100")}"
+        # The default of the admin SPA in development is the port of the
+        # Vite dev server (front/.env.development declares it as
+        # FRONT_PORT). The file of the mode decides it, and the shell
+        # overrides it for one run.
+        default_frontend_url="${prev_frontend_url:-$(grep -E "^FRONTEND_URL=" "$example_file" | cut -d= -f2- || echo "http://localhost:5173")}"
         default_db_connection="${prev_db_connection:-mysql}"
 
         app_name="$(ask "App name" "$default_app_name")"
@@ -505,7 +509,7 @@ configure_backend() {
         while :; do
             frontend_url="$(ask "Admin SPA URL (frontend)" "$default_frontend_url")"
             frontend_url="$(normalize_url "$frontend_url")" && break
-            log_error "URL cannot be empty. Enter something like http://localhost:8100"
+            log_error "URL cannot be empty. Enter something like http://localhost:5173"
         done
         sed_set ".env" "FRONTEND_URL" "$frontend_url" || die $?
         if [ "$DEV_MODE" = true ]; then
@@ -614,6 +618,27 @@ configure_backend() {
     fi
     if [ -n "${GLITCHVY_SSO_CLIENT_SECRET:-}" ]; then
         sed_set ".env" "SSO_CLIENT_SECRET" "$GLITCHVY_SSO_CLIENT_SECRET" || die $?
+    fi
+
+    # The env file of the mode decides the port of the backend
+    # (GitHub issue #62): back/.env.development declares SERVER_PORT in
+    # development, and the shell overrides it for one run
+    # (BACK_PORT=9000 php artisan serve). The generic file keeps a
+    # fallback value, and the local variants never decide a port.
+    if [ "$DEV_MODE" = true ]; then
+        if [ ! -f ".env.development" ]; then
+            cat > ".env.development" <<'ENVEOF'
+# Backend env file of the development mode - Glitchvy Laravel server
+#
+# The port of the backend is decided here. The shell overrides it for one
+# run (BACK_PORT=9000 php artisan serve), and the default of Laravel
+# (8000) is the fallback.
+SERVER_PORT=8000
+ENVEOF
+            restrict_env_permissions ".env.development" || die $?
+            remember_env_file ".env.development" ""
+            log_info "Created the env file of the mode: .env.development (SERVER_PORT=8000)"
+        fi
     fi
 
     restrict_env_permissions ".env" || die $?
@@ -1086,6 +1111,10 @@ print_summary() {
     echo "    DB:           $(grep -E "^DB_CONNECTION=" "$BACK_DIR/.env" 2>/dev/null | cut -d= -f2- || echo "N/A") $(grep -E "^DB_HOST=" "$BACK_DIR/.env" 2>/dev/null | cut -d= -f2- || echo "")/$(grep -E "^DB_DATABASE=" "$BACK_DIR/.env" 2>/dev/null | cut -d= -f2- || echo "")"
     echo "    Backend env:  $BACK_DIR/.env"
     echo "    Frontend env: $([ "$DEV_MODE" = true ] && echo ".env.development" || echo ".env.production")"
+    if [ "$DEV_MODE" = true ]; then
+        echo "    Backend mode env: $BACK_DIR/.env.development"
+        echo "    Frontend mode env: $FRONT_DIR/.env.development"
+    fi
     echo "    Hosting:      $HOSTING_ENV"
     echo ""
 

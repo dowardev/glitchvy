@@ -22,9 +22,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Deployment tooling: a first-run configuration script, a local deploy script, the `deploy` and `rollback` stages of the CI, and the deployment guide. Detail: `back/CHANGELOG.md`.
 - Project ownership, tracked in [issue #2](https://gitlab.com/dowardev/glitchvy/-/issues/2): a project belongs to an admin and the admin endpoints are scoped by that relation, so a project of another admin answers `404`. Detail: `back/CHANGELOG.md`.
 - Error report ownership, tracked in [issue #7](https://gitlab.com/dowardev/glitchvy/-/issues/7): the endpoints of the error reports are scoped by the same relation. Detail: `back/CHANGELOG.md`.
+- The ports of the development follow one model, tracked in [issue #62](https://github.com/dowardev/glitchvy/issues/62): the env file of the mode decides the port (`front/.env.development`, `back/.env.development`) and the shell overrides it for one run (`FRONT_PORT`, `BACK_PORT`). The dev server, the proxy of the dev server, the API and the stop script resolve the port through the same resolver, so the proxy can never point at a different port than the one the API uses. `scripts/dev-stop.sh` (and `pnpm dev:stop`) stops the dev servers of this repository by process, never by port. Detail: `back/CHANGELOG.md` and `front/CHANGELOG.md`.
 
 ### Changed
 
+- The allowlists of the API (CORS and Sanctum) name the origin the SPA really serves, so a run that moves the frontend does not have to move them by hand. Detail: `back/CHANGELOG.md`.
 - The admin session lives in an httpOnly cookie instead of a token kept in `localStorage`, and the SPA restores it when it boots. Detail: `front/CHANGELOG.md`.
 - The queue of the SDK changed shape: `flush()` drains the queue without deleting it and the internal `flushQueue()` now reports `{ sent, requeued, dropped }` and claims the events it delivers instead of reserving them on the read (`peekAll()` is gone). Detail: `packages/sdk/CHANGELOG.md`.
 
@@ -45,6 +47,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The admin SPA keeps the issues it had loaded when a request fails, shows the last status the admin asked for when two changes of the same issue overlap, and asks again for the page that failed when the retry is pressed. Detail: `front/CHANGELOG.md`.
 - The admin SPA tells apart the failure of the issue list, the failure of the issue detail and the failure of a status change, and the statuses of an issue live in one table that the filters, the detail and the badges share. Tracked in [issue #68](https://github.com/dowardev/glitchvy/issues/68). Detail: `front/CHANGELOG.md`.
 - The backfill of the issues works on the project it was asked for, says what it really rebuilds and groups the events with the same pipeline as the ingest. Tracked in [issue #65](https://github.com/dowardev/glitchvy/issues/65). Detail: `back/CHANGELOG.md`.
+- The stop script (`scripts/dev-stop.sh`) stops only the development servers of this repository: it recognizes the entrypoint of a dev server (`artisan serve` or the vite entrypoint) instead of a text pattern, so a process that only mentions those names is never stopped, and it exits with an error when it could not signal a server, so an automated run can retry instead of believing that the servers are gone.
+- The documentation of the ports agrees with the code: the target of the proxy follows the resolved port of the API (an explicit `VITE_GLITCHVY_PROXY_TARGET` in the shell overrides it for one run, a declaration in a file is ignored and reported), the generic file of the backend is the fallback of the last resort, and the channel of the runtime is how the other side learns the port that a server really took.
 
 ## [0.2.0] - 2026-11-08
 
