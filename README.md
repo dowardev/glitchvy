@@ -165,7 +165,8 @@ BACK_PORT=9000 FRONT_PORT=5174 pnpm dev:admin   # the proxy follows 9000
   the local variants (`.env.local`, `.env.development.local`) never decide a
   port: a declaration they hold is reported as ignored, never applied
   silently. The generic file of the backend is the fallback of the last
-  resort: it decides only when the file of the mode declares nothing.
+  resort: it decides only when neither the shell nor the file of the mode
+  declares a port.
 - The shell wins over every file, for one run. An empty value counts as
   absent.
 - The proxy of the dev server targets the resolved port of the API, and it
@@ -184,10 +185,11 @@ pnpm dev:stop   # stops the dev servers of THIS repository
 
 The stop script stops the servers by process, never by port: it only stops
 the processes whose working directory is inside this repository AND whose
-command line names the entrypoint of a development server (`artisan serve`
-or the vite entrypoint), so a foreign process, or a process that only
-mentions those names, is never touched. It exits with an error when it
-could not signal a server, so an automated run can retry.
+command line runs the entrypoint of a development server with the
+interpreter of that side (`php artisan serve` or `node` with the vite
+entrypoint), so a foreign process, or a process that only mentions those
+names, is never touched. It exits with an error when it could not signal a
+server, so an automated run can retry.
 
 The detail of the model, and the commands of the monorepo, live in
 [AGENTS.md](./AGENTS.md).

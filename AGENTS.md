@@ -95,11 +95,12 @@ a parallel clone):
 | `.dev-runtime/backend.json` | the API (`back/bootstrap/env-runtime.php`) | the SPA (`front/config/devPorts.ts`) |
 | `.dev-runtime/frontend.json` | the SPA (`front/config/devRuntime.ts`) | the API (`back/bootstrap/env-runtime.php`) |
 
-A publication carries the port, the host and the PID of the process: a reader
-rejects a publication whose process is dead, so a port that a finished
-server left behind never decides anything. Each side owns its own writer:
-the frontend publishes from TypeScript and the backend publishes from PHP,
-so the protocol of the file has one implementation per side.
+A publication carries the port and the PID of the process, and the frontend
+publication also carries the host it binds: a reader rejects a publication
+whose process is dead, so a port that a finished server left behind never
+decides anything. Each side owns its own writer: the frontend publishes from
+TypeScript and the backend publishes from PHP, so the protocol of the file
+has one implementation per side.
 
 ### The commands
 
@@ -112,10 +113,11 @@ pnpm dev:sdk      # the SDK
 
 The stop script stops the servers **by process**, never by port: it only
 stops the processes whose working directory is inside this repository AND
-whose command line names the entrypoint of a development server (`artisan
-serve` or the vite entrypoint), so a foreign process, or a process that
-only mentions those names, is never touched. It exits with an error when it
-could not signal a server, so an automated run can retry.
+whose command line runs the entrypoint of a development server with the
+interpreter of that side (`php artisan serve` or `node` with the vite
+entrypoint), so a foreign process, or a process that only mentions those
+names, is never touched. It exits with an error when it could not signal a
+server, so an automated run can retry.
 
 ### Moving a port for one run
 

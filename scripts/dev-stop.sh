@@ -90,19 +90,35 @@ backend_port() {
 
 # Whether the arguments of a process name a development server.
 #
-# The backend server runs the artisan entrypoint with the "serve" command
-# (the command is detected semantically, like the resolver of the backend
-# detects it: the first argument that is not an option). The frontend
-# server runs the vite entrypoint with node.
+# The backend server runs the artisan entrypoint with php, and the frontend
+# server runs the vite entrypoint with node. The interpreter is what decides
+# the branch: php can only run the backend and node can only run the
+# frontend, so a process that merely mentions an entrypoint (a grep, a git,
+# an editor, a shell that runs one) runs another program and is never
+# stopped.
 #
-# The arguments are read one by one: a process that only mentions those
-# names (a grep, an editor, a shell that runs one) is not a server, so it
-# is never stopped.
+# The arguments are read one by one: the entrypoint of the branch decides,
+# and the arguments that follow it decide the command.
 dev_server_matches_argv() {
     local token command=""
 
+    [ "$#" -gt 0 ] || return 1
+
+    # The interpreter of the process decides the branch: php runs the
+    # backend and node runs the frontend. A process that only mentions the
+    # entrypoint (a grep, a git, an editor) runs another program, so it is
+    # never stopped.
+    case "$(basename -- "$1")" in
+        php|php[0-9]*) ;;
+        node|node[0-9]*) ;;
+        *) return 1 ;;
+    esac
+
+    shift
+
     while [ "$#" -gt 0 ]; do
         token="$1"
+        shift
 
         # The frontend server: node runs the vite entrypoint.
         case "$token" in
@@ -113,8 +129,6 @@ dev_server_matches_argv() {
                 # an option nor the value of an option: `vite build` is a
                 # build, and `vite --mode build` is the development server
                 # whose mode is named "build".
-                shift
-
                 while [ "$#" -gt 0 ]; do
                     case "$1" in
                         --mode|-m|--config|-c|--base|-b|--logLevel|-l|--outDir|--port|-p|--host|--open|--ssr)
@@ -133,33 +147,31 @@ dev_server_matches_argv() {
 
         # The backend server: php runs the artisan entrypoint.
         if [ "$(basename -- "$token")" = "artisan" ]; then
-            shift
-
             while [ "$#" -gt 0 ]; do
                 token="$1"
+                shift
 
                 # An option of the console. The only one that takes a value
                 # apart from it is --env.
                 if [ "$token" = "--env" ]; then
-                    shift 2 || shift || break
+                    shift || break
                     continue
                 fi
 
                 case "$token" in
-                    -*) shift ;;
+                    -*) ;;
                     *)
-                        command="$token"
-                        break
+                        # The command of the console: the server is the one
+                        # that serves.
+                        [ "$token" = "serve" ] && return 0
+
+                        return 1
                         ;;
                 esac
             done
 
-            [ "$command" = "serve" ] && return 0
-
             return 1
         fi
-
-        shift
     done
 
     return 1

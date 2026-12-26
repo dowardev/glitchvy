@@ -1005,7 +1005,13 @@ assert_matches "recognizes the frontend server whose mode is named build" node "
 assert_matches "recognizes the frontend server whose mode is a separate option" node "$REPO_ROOT/front/node_modules/vite/bin/vite.js" --mode production
 assert_matches "recognizes the frontend server with the mode of the package" node "$REPO_ROOT/front/node_modules/vite/bin/vite.js" --config vite.config.ts
 assert_not_matches "ignores a process that only mentions the backend server" grep -rn "artisan serve" .
+assert_not_matches "ignores a grep that mentions the backend server" grep -rn artisan serve .
+assert_not_matches "ignores a grep that mentions the interpreter too" grep -rn php artisan serve .
+assert_not_matches "ignores a git that mentions the backend server" git grep artisan serve
+assert_not_matches "ignores a ripgrep that mentions the backend server" rg artisan serve
 assert_not_matches "ignores a process that only mentions the frontend server" grep -rn "vite/bin/vite.js" .
+assert_not_matches "ignores a grep that mentions the frontend server" grep -rn vite/bin/vite.js .
+assert_not_matches "ignores a grep that mentions the interpreter too" grep -rn node vite/bin/vite.js .
 assert_not_matches "ignores the shell that runs the server" bash -c "php artisan serve"
 
 status="$( . "$stop_dir/exit_code.sh"; stop_exit_code 0 0 )"
