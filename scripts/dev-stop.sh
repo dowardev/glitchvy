@@ -88,31 +88,43 @@ backend_port() {
     ' "$ROOT_DIR" 2> /dev/null
 }
 
+# The branch that the interpreter of a process decides, read from argv[0]:
+# the name of the program that runs the entrypoint.
+#
+# php can only run the backend and node can only run the frontend, so a
+# process that merely mentions an entrypoint (a grep, a git, an editor, a
+# shell that runs one) runs another program and is never stopped. The
+# interpreter also decides which entrypoint is admissible, so a cross pair
+# (node running the artisan entrypoint, php running the vite entrypoint) is
+# not a development server of this repository.
+#
+# The name of node is also `nodejs` in the distributions that ship that name.
+#
+# The branch is read in the caller: the name of the interpreter is the
+# basename of argv[0], and it is read without a fork, because the scan of
+# /proc visits every process of the machine.
+dev_interpreter_branch() {
+    case "${1##*/}" in
+        php|php[0-9]*) DEV_BRANCH="backend" ;;
+        node|nodejs|node[0-9]*) DEV_BRANCH="frontend" ;;
+        *) return 1 ;;
+    esac
+}
+
 # Whether the arguments of a process name a development server.
 #
 # The backend server runs the artisan entrypoint with php, and the frontend
-# server runs the vite entrypoint with node. The interpreter is what decides
-# the branch: php can only run the backend and node can only run the
-# frontend, so a process that merely mentions an entrypoint (a grep, a git,
-# an editor, a shell that runs one) runs another program and is never
-# stopped.
+# server runs the vite entrypoint with node. The interpreter decides the
+# branch, and the branch decides which entrypoint is admissible.
 #
 # The arguments are read one by one: the entrypoint of the branch decides,
 # and the arguments that follow it decide the command.
 dev_server_matches_argv() {
-    local token command=""
+    local token
 
     [ "$#" -gt 0 ] || return 1
 
-    # The interpreter of the process decides the branch: php runs the
-    # backend and node runs the frontend. A process that only mentions the
-    # entrypoint (a grep, a git, an editor) runs another program, so it is
-    # never stopped.
-    case "$(basename -- "$1")" in
-        php|php[0-9]*) ;;
-        node|node[0-9]*) ;;
-        *) return 1 ;;
-    esac
+    dev_interpreter_branch "$1" || return 1
 
     shift
 
@@ -121,32 +133,36 @@ dev_server_matches_argv() {
         shift
 
         # The frontend server: node runs the vite entrypoint.
-        case "$token" in
-            */vite/bin/vite.js|*/node_modules/.bin/vite)
-                # A build is a task, not a server: it must survive the stop.
-                #
-                # The command of vite is the first argument that is neither
-                # an option nor the value of an option: `vite build` is a
-                # build, and `vite --mode build` is the development server
-                # whose mode is named "build".
-                while [ "$#" -gt 0 ]; do
-                    case "$1" in
-                        --mode|-m|--config|-c|--base|-b|--logLevel|-l|--outDir|--port|-p|--host|--open|--ssr)
-                            shift 2 || shift || break
-                            continue
-                            ;;
-                        -*) shift ;;
-                        build) return 1 ;;
-                        *) return 0 ;;
-                    esac
-                done
+        if [ "$DEV_BRANCH" = "frontend" ]; then
+            case "$token" in
+                */vite/bin/vite.js|*/node_modules/.bin/vite)
+                    # A build is a task, not a server: it must survive the stop.
+                    #
+                    # The command of vite is the first argument that is neither
+                    # an option nor the value of an option: `vite build` is a
+                    # build, and `vite --mode build` is the development server
+                    # whose mode is named "build".
+                    while [ "$#" -gt 0 ]; do
+                        case "$1" in
+                            --mode|-m|--config|-c|--base|-b|--logLevel|-l|--outDir|--port|-p|--host|--open|--ssr)
+                                shift 2 || shift || break
+                                continue
+                                ;;
+                            -*) shift ;;
+                            build) return 1 ;;
+                            *) return 0 ;;
+                        esac
+                    done
 
-                return 0
-                ;;
-        esac
+                    return 0
+                    ;;
+            esac
+
+            continue
+        fi
 
         # The backend server: php runs the artisan entrypoint.
-        if [ "$(basename -- "$token")" = "artisan" ]; then
+        if [ "${token##*/}" = "artisan" ]; then
             while [ "$#" -gt 0 ]; do
                 token="$1"
                 shift
@@ -203,11 +219,18 @@ dev_server_pids() {
             *dev-stop.sh*) continue ;;
         esac
 
+        # The interpreter of the process decides the branch, so a process
+        # that does not run php or node is never a development server. The
+        # test reads the name of the interpreter without a fork: the scan
+        # visits every process of the machine, and a fork per process is
+        # the difference between seconds and minutes.
+        dev_interpreter_branch "${argv[0]}" || continue
+
         # A shell that merely mentions the entrypoint is not the server:
         # `bash -c 'php artisan serve'` is a wrapper around one, and the
         # server itself is already matched by its own arguments.
         exe="$(readlink -f "/proc/$pid/exe" 2> /dev/null || echo '')"
-        case "$(basename "$exe")" in
+        case "${exe##*/}" in
             bash|sh|dash|zsh|ksh|fish) continue ;;
         esac
 

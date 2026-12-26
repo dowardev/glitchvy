@@ -116,8 +116,11 @@ stops the processes whose working directory is inside this repository AND
 whose command line runs the entrypoint of a development server with the
 interpreter of that side (`php artisan serve` or `node` with the vite
 entrypoint), so a foreign process, or a process that only mentions those
-names, is never touched. It exits with an error when it could not signal a
-server, so an automated run can retry.
+names, is never touched. The interpreter also decides which entrypoint is
+admissible: php can only run the backend entrypoint and node (also named
+`nodejs` in the distributions that ship that name) can only run the frontend
+one, so a cross pair is not a server of this repository. It exits with an
+error when it could not signal a server, so an automated run can retry.
 
 ### Moving a port for one run
 

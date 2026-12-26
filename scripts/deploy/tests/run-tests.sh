@@ -50,12 +50,13 @@ skip() {
 }
 
 # Extract one function from a shell script and load it in isolation, with
-# the logging helpers stubbed out.
+# the logging helpers stubbed out. The names are a list, so a function and
+# the helpers it calls are loaded together.
 load_function() {
-    local script="$1" name="$2" target="$3"
+    local script="$1" names="$2" target="$3"
     # The braces are counted outside strings and comments, so a function
     # with braces inside them is still extracted whole.
-    awk -v name="$name" '
+    awk -v names="$names" '
         function scan(line,   i, c, quote, out) {
             out = 0; quote = ""; i = 1
             while (i <= length(line)) {
@@ -75,11 +76,18 @@ load_function() {
             }
             return out
         }
-        !inside && $0 ~ "^" name "\\(\\)[[:space:]]*\\{" { inside = 1; depth = 0 }
+        BEGIN {
+            count = split(names, list, " ")
+            pattern = ""
+            for (i = 1; i <= count; i++) {
+                pattern = pattern (i > 1 ? "|" : "") "^" list[i] "\\(\\)[[:space:]]*\\{"
+            }
+        }
+        !inside && $0 ~ pattern { inside = 1; depth = 0 }
         inside {
             print
             depth += scan($0)
-            if (depth <= 0) { inside = 0; exit }
+            if (depth <= 0) { inside = 0 }
         }
     ' "$script" > "$target"
     # The named exit codes of the script travel with the function.
@@ -963,7 +971,7 @@ section "scripts/dev-stop.sh — the matcher of the development servers"
 
 stop_dir="$(mktemp -d)"
 
-load_function "$DEV_STOP_SCRIPT" "dev_server_matches_argv" "$stop_dir/matches.sh"
+load_function "$DEV_STOP_SCRIPT" "dev_interpreter_branch dev_server_matches_argv" "$stop_dir/matches.sh"
 load_function "$DEV_STOP_SCRIPT" "stop_exit_code" "$stop_dir/exit_code.sh"
 
 matches_dev_server() {
@@ -1013,6 +1021,15 @@ assert_not_matches "ignores a process that only mentions the frontend server" gr
 assert_not_matches "ignores a grep that mentions the frontend server" grep -rn vite/bin/vite.js .
 assert_not_matches "ignores a grep that mentions the interpreter too" grep -rn node vite/bin/vite.js .
 assert_not_matches "ignores the shell that runs the server" bash -c "php artisan serve"
+
+# The interpreter of the side runs the entrypoint: the name of node is also
+# `nodejs` in the distributions that ship that name.
+assert_matches "recognizes the frontend server started by the nodejs alias" nodejs "$REPO_ROOT/front/node_modules/vite/bin/vite.js"
+assert_matches "recognizes the frontend server started by a versioned node" node20 "$REPO_ROOT/front/node_modules/vite/bin/vite.js"
+
+# The interpreter decides the branch, so a cross pair is not a server.
+assert_not_matches "ignores the artisan entrypoint run by node" node artisan serve
+assert_not_matches "ignores the vite entrypoint run by php" php "$REPO_ROOT/front/node_modules/vite/bin/vite.js"
 
 status="$( . "$stop_dir/exit_code.sh"; stop_exit_code 0 0 )"
 if [ "$status" = "0" ]; then
