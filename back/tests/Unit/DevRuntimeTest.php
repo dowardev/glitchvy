@@ -8,6 +8,8 @@ namespace Tests\Unit;
 use PHPUnit\Framework\TestCase;
 
 require_once __DIR__.'/../../bootstrap/env-runtime.php';
+require_once __DIR__.'/../../bootstrap/env-mode.php';
+require_once __DIR__.'/../../bootstrap/env-port.php';
 
 /**
  * The runtime channel of the development servers (GitHub issue #62).
@@ -23,6 +25,12 @@ class DevRuntimeTest extends TestCase
 {
     private string $fixtureDir;
 
+    /** @var array<string, mixed> */
+    private array $server;
+
+    /** @var array<string, mixed> */
+    private array $env;
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -32,11 +40,18 @@ class DevRuntimeTest extends TestCase
         mkdir($this->fixtureDir, 0o777, true);
 
         putenv('GLITCHVY_RUNTIME_DIR='.$this->fixtureDir.'/runtime');
+
+        $this->server = $_SERVER;
+        $this->env = $_ENV;
     }
 
     protected function tearDown(): void
     {
         putenv('GLITCHVY_RUNTIME_DIR');
+        putenv('APP_ENV');
+
+        $_SERVER = $this->server;
+        $_ENV = $this->env;
 
         $this->removeDirectory($this->fixtureDir);
 
@@ -141,6 +156,64 @@ class DevRuntimeTest extends TestCase
             $this->fixtureDir.'/other',
             glitchvy_runtime_dir(),
         );
+    }
+
+    public function test_the_lookup_of_a_variable_of_the_shell_has_one_owner(): void
+    {
+        $this->assertTrue(function_exists('glitchvy_env_shell_value'));
+        $this->assertFalse(
+            function_exists('glitchvy_runtime_shell_value'),
+            'the lookup of a variable of the shell has a single implementation',
+        );
+    }
+
+    public function test_the_shell_value_is_read_from_the_server_array_first(): void
+    {
+        $_SERVER['GLITCHVY_RUNTIME_DIR'] = $this->fixtureDir.'/server';
+
+        $this->assertSame($this->fixtureDir.'/server', glitchvy_runtime_dir());
+    }
+
+    public function test_the_shell_value_is_read_from_the_environment_array(): void
+    {
+        $_ENV['GLITCHVY_RUNTIME_DIR'] = $this->fixtureDir.'/environment';
+
+        $this->assertSame($this->fixtureDir.'/environment', glitchvy_runtime_dir());
+    }
+
+    public function test_an_empty_value_of_the_shell_counts_as_absent(): void
+    {
+        putenv('GLITCHVY_RUNTIME_DIR=   ');
+
+        $this->assertNull(glitchvy_env_shell_value('GLITCHVY_RUNTIME_DIR'));
+    }
+
+    public function test_the_mode_resolver_reads_a_trimmed_value_of_the_shell(): void
+    {
+        unset($_SERVER['APP_ENV'], $_ENV['APP_ENV']);
+
+        putenv('APP_ENV= production ');
+
+        $this->assertSame('production', glitchvy_env_mode_exported());
+    }
+
+    public function test_the_resolver_of_the_ports_reads_the_same_value_of_the_shell(): void
+    {
+        unset($_SERVER['BACK_PORT'], $_ENV['BACK_PORT']);
+
+        putenv('BACK_PORT= 9123 ');
+
+        $resolved = glitchvy_env_resolve_port([
+            [
+                'name' => 'BACK_PORT',
+                'value' => glitchvy_env_shell_value('BACK_PORT'),
+                'source' => 'shell',
+                'origin' => 'BACK_PORT in the shell',
+            ],
+        ], 8000, 'the default');
+
+        $this->assertSame(9123, $resolved['port']);
+        $this->assertSame('shell', $resolved['source']);
     }
 
     private function runtimeFile(string $name): string

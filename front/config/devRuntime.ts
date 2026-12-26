@@ -14,6 +14,11 @@
  * process that wrote it is alive, so a file left behind by a server that
  * died never decides anything.
  *
+ * Each side owns its own writer: the frontend publishes from this module
+ * and the backend publishes from PHP (back/bootstrap/env-runtime.php).
+ * There is one writer per side, so the protocol of the file cannot drift
+ * between two implementations of it.
+ *
  * The directory is `.dev-runtime/` in the root of the monorepo, and git
  * ignores it: it holds the state of a run, not a source of the model. The
  * shell can move it with GLITCHVY_RUNTIME_DIR, so a test (or a second
@@ -178,34 +183,6 @@ function readPublication(file: string): Record<string, unknown> | undefined {
   } catch {
     return undefined
   }
-}
-
-/**
- * Publishes the values that the backend really uses.
- *
- * The backend calls this when it starts a server: the mode comes from
- * its own command line and the port from the resolver of the backend.
- */
-export function publishBackendPublication(params: {
-  repoRoot: string
-  shell?: Record<string, string | undefined>
-  mode: string
-  port: number
-}): string {
-  const file = publicationPath({
-    repoRoot: params.repoRoot,
-    shell: params.shell,
-    name: BACKEND_PUBLICATION_FILE,
-  })
-
-  writePublication(file, {
-    mode: params.mode,
-    port: params.port,
-    pid: process.pid,
-    startedAt: new Date().toISOString(),
-  })
-
-  return file
 }
 
 /**

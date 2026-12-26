@@ -161,16 +161,20 @@ BACK_PORT=9000 FRONT_PORT=5174 pnpm dev:admin   # the proxy follows 9000
   `back/.env.development`. Each side names its own mode: the SPA takes the
   mode of Vite (`--mode`), the API takes the mode of artisan (`--env`), of
   the environment (`APP_ENV`) or of the generic file of the backend
-  (`back/.env` declares `APP_ENV`). The generic `.env` and the local
-  variants (`.env.local`, `.env.development.local`) never decide a port: a
-  declaration they hold is reported as ignored, never applied silently.
+  (`back/.env` declares `APP_ENV`). The generic file of the frontend and
+  the local variants (`.env.local`, `.env.development.local`) never decide a
+  port: a declaration they hold is reported as ignored, never applied
+  silently. The generic file of the backend is the fallback of the last
+  resort: it decides only when the file of the mode declares nothing.
 - The shell wins over every file, for one run. An empty value counts as
   absent.
 - The proxy of the dev server targets the resolved port of the API, and it
   recomputes that target on every request: the API publishes the port it
-  really took, so the SPA follows it even when it started later. The dev
-  server uses `strictPort: true`: a busy port is a failure with a clear
-  message, never a silent jump.
+  really took, so the SPA follows it even when it started later. An explicit
+  `VITE_GLITCHVY_PROXY_TARGET` in the shell overrides that target for one
+  run; the same variable declared in a file is ignored and reported, because
+  the model owns the target. The dev server uses `strictPort: true`: a busy
+  port is a failure with a clear message, never a silent jump.
 - The allowlists of the API (CORS and Sanctum) name the origin the SPA
   really serves, including the port that the dev server published.
 
@@ -179,7 +183,11 @@ pnpm dev:stop   # stops the dev servers of THIS repository
 ```
 
 The stop script stops the servers by process, never by port: it only stops
-the processes whose working directory is inside this repository.
+the processes whose working directory is inside this repository AND whose
+command line names the entrypoint of a development server (`artisan serve`
+or the vite entrypoint), so a foreign process, or a process that only
+mentions those names, is never touched. It exits with an error when it
+could not signal a server, so an automated run can retry.
 
 The detail of the model, and the commands of the monorepo, live in
 [AGENTS.md](./AGENTS.md).

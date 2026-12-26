@@ -34,6 +34,8 @@
 |
 */
 
+require_once __DIR__.'/env-shell.php';
+
 if (! function_exists('glitchvy_env_port_valid')) {
     /**
      * Whether a value is a port: a number between 1 and 65535.
@@ -47,26 +49,6 @@ if (! function_exists('glitchvy_env_port_valid')) {
         $port = (int) $value;
 
         return $port >= 1 && $port <= 65535;
-    }
-
-    /**
-     * The value of an exported variable. An empty value counts as absent.
-     */
-    function glitchvy_env_shell_value(string $name): ?string
-    {
-        $candidates = [
-            $_SERVER[$name] ?? null,
-            $_ENV[$name] ?? null,
-            getenv($name) ?: null,
-        ];
-
-        foreach ($candidates as $candidate) {
-            if (is_string($candidate) && trim($candidate) !== '') {
-                return trim($candidate);
-            }
-        }
-
-        return null;
     }
 
     /**
@@ -124,7 +106,7 @@ if (! function_exists('glitchvy_env_port_valid')) {
      * origin that the report names, and the declarations that were
      * rejected on the way.
      *
-     * @param  array<int, array{name: string, value: string|null, source: string, origin: string}>  $candidates
+     * @param  array<int, array{name: string, value: string|null, source: string, origin: string, label?: string}>  $candidates
      * @return array{port: int, source: string, origin: string, rejected: array<int, array{name: string, value: string, file: string, reason: string}>}
      */
     function glitchvy_env_resolve_port(array $candidates, int $default, string $defaultOrigin): array

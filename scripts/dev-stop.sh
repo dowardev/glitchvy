@@ -6,8 +6,10 @@
 # mode decides the port and the shell overrides it for one run, so the port
 # a server listens on can differ from one run to the next. This script
 # therefore stops the servers by PROCESS, never by port: it only stops the
-# processes whose working directory is inside this repository, so a foreign
-# process that happens to sit on one of the ports is never touched.
+# processes whose working directory is inside this repository AND whose
+# arguments name the entrypoint of a development server, so a foreign
+# process, or a process of this repository that merely mentions those names
+# (a grep, an editor, a test), is never touched.
 #
 # The ports it reports are resolved through the same resolvers the servers
 # use (front/config/devPorts.ts through front/scripts/dev-ports.ts, and
@@ -86,33 +88,106 @@ backend_port() {
     ' "$ROOT_DIR" 2> /dev/null
 }
 
-# The pids of the processes of this repository that match the pattern.
+# Whether the arguments of a process name a development server.
+#
+# The backend server runs the artisan entrypoint with the "serve" command
+# (the command is detected semantically, like the resolver of the backend
+# detects it: the first argument that is not an option). The frontend
+# server runs the vite entrypoint with node.
+#
+# The arguments are read one by one: a process that only mentions those
+# names (a grep, an editor, a shell that runs one) is not a server, so it
+# is never stopped.
+dev_server_matches_argv() {
+    local token command=""
+
+    while [ "$#" -gt 0 ]; do
+        token="$1"
+
+        # The frontend server: node runs the vite entrypoint.
+        case "$token" in
+            */vite/bin/vite.js|*/node_modules/.bin/vite)
+                # A build is a task, not a server: it must survive the stop.
+                shift
+
+                while [ "$#" -gt 0 ]; do
+                    [ "$1" = "build" ] && return 1
+                    shift
+                done
+
+                return 0
+                ;;
+        esac
+
+        # The backend server: php runs the artisan entrypoint.
+        if [ "$(basename -- "$token")" = "artisan" ]; then
+            shift
+
+            while [ "$#" -gt 0 ]; do
+                token="$1"
+
+                # An option of the console. The only one that takes a value
+                # apart from it is --env.
+                if [ "$token" = "--env" ]; then
+                    shift 2 || shift || break
+                    continue
+                fi
+
+                case "$token" in
+                    -*) shift ;;
+                    *)
+                        command="$token"
+                        break
+                        ;;
+                esac
+            done
+
+            [ "$command" = "serve" ] && return 0
+
+            return 1
+        fi
+
+        shift
+    done
+
+    return 1
+}
+
+# The pids of the development servers of this repository.
 #
 # A process belongs to this repository when its working directory is inside
-# it: a foreign process that runs in another directory never matches, even
-# when its command line looks the same.
-repo_pids() {
-    local pattern="$1"
-    local pid cwd command_line exe
+# it, and it is a development server when its arguments name the entrypoint
+# of a dev server with the command that starts it.
+dev_server_pids() {
+    local pid cwd exe
+    local -a argv
 
-    for pid in $(pgrep -f -- "$pattern" 2> /dev/null); do
+    for pid in /proc/[0-9]*; do
+        pid="${pid#/proc/}"
+
         [ "$pid" = "$$" ] && continue
         [ "$pid" = "$PPID" ] && continue
+        [ -r "/proc/$pid/cmdline" ] || continue
 
-        command_line="$(tr '\0' ' ' < "/proc/$pid/cmdline" 2> /dev/null || echo '')"
+        argv=()
+        mapfile -d '' -t argv < "/proc/$pid/cmdline" 2> /dev/null || true
+
+        [ "${#argv[@]}" -gt 0 ] || continue
 
         # Never stop the script itself, nor the shell that runs it.
-        case "$command_line" in
+        case "${argv[*]}" in
             *dev-stop.sh*) continue ;;
         esac
 
-        # A shell that merely mentions the pattern in its command line is not
-        # the server: `bash -c 'php artisan serve'` is a wrapper around one,
-        # and the server itself is already matched by its own executable.
+        # A shell that merely mentions the entrypoint is not the server:
+        # `bash -c 'php artisan serve'` is a wrapper around one, and the
+        # server itself is already matched by its own arguments.
         exe="$(readlink -f "/proc/$pid/exe" 2> /dev/null || echo '')"
         case "$(basename "$exe")" in
             bash|sh|dash|zsh|ksh|fish) continue ;;
         esac
+
+        dev_server_matches_argv "${argv[@]}" || continue
 
         cwd="$(readlink -f "/proc/$pid/cwd" 2> /dev/null || echo '')"
 
@@ -171,17 +246,40 @@ if [ -n "$resolved_front_port" ] || [ -n "$resolved_back_port" ]; then
     log "  the backend port of the run: ${resolved_back_port:-unknown}"
 fi
 
-stopped=0
+# The exit status of the script.
+#
+# A server that could not be signaled is a failure: the script says so and
+# exits with an error, so an automated run can retry instead of believing
+# that the servers are gone.
+stop_exit_code() {
+    local stopped="$1" failed="$2"
 
-for pattern in 'artisan serve' 'vite/bin/vite\.js' 'node_modules/\.bin/vite'; do
-    for pid in $(repo_pids "$pattern"); do
-        stop_pids "$pid"
+    if [ "$failed" -gt 0 ]; then
+        printf '1\n'
+        return 1
+    fi
+
+    printf '0\n'
+    return 0
+}
+
+stopped=0
+failed=0
+
+for pid in $(dev_server_pids); do
+    if stop_pids "$pid"; then
         stopped=$((stopped + 1))
-    done
+    else
+        failed=$((failed + 1))
+    fi
 done
 
-if [ "$stopped" -eq 0 ]; then
+if [ "$stopped" -eq 0 ] && [ "$failed" -eq 0 ]; then
     log "  no development server of this repository is running"
 fi
 
-exit 0
+if [ "$failed" -gt 0 ]; then
+    log "  $failed development server(s) could not be stopped: they are still running"
+fi
+
+exit "$(stop_exit_code "$stopped" "$failed")"

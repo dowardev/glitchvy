@@ -2,19 +2,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 
 import {
   BACKEND_PUBLICATION_FILE,
   FRONTEND_PUBLICATION_FILE,
-  publishBackendPublication,
   publishFrontendPublication,
   readBackendPublication,
   readFrontendPublication,
   runtimeDir,
 } from '../config/devRuntime'
+import * as devRuntime from '../config/devRuntime'
 
 /**
  * The runtime channel of the development servers (GitHub issue #62).
@@ -45,11 +45,26 @@ describe('the runtime channel of the development servers', () => {
     writeFileSync(publicationFile(name), JSON.stringify(payload))
   }
 
-  it('publishes the mode and the port of the backend and reads them back', () => {
-    const file = publishBackendPublication({
-      repoRoot,
+  /**
+   * The publication of the backend, written the way the backend writes it
+   * (back/bootstrap/env-runtime.php): the frontend only reads it, so the
+   * test writes the same protocol instead of using a second writer.
+   */
+  function writeBackendPublication(payload: Record<string, unknown>): string {
+    const file = publicationFile(BACKEND_PUBLICATION_FILE)
+
+    mkdirSync(dirname(file), { recursive: true })
+    writeFileSync(file, `${JSON.stringify(payload)}\n`)
+
+    return file
+  }
+
+  it('reads the mode and the port that the backend published', () => {
+    const file = writeBackendPublication({
       mode: 'production',
       port: 8005,
+      pid: process.pid,
+      startedAt: '2026-12-07T00:00:00+00:00',
     })
 
     expect(file).toBe(publicationFile(BACKEND_PUBLICATION_FILE))
@@ -59,6 +74,13 @@ describe('the runtime channel of the development servers', () => {
     expect(publication?.mode).toBe('production')
     expect(publication?.port).toBe(8005)
     expect(publication?.pid).toBe(process.pid)
+  })
+
+  it('has a single writer for the publication of the backend', () => {
+    // The backend publishes from PHP: the frontend only reads the file, so
+    // a second writer here would be a second implementation of the same
+    // protocol.
+    expect('publishBackendPublication' in devRuntime).toBe(false)
   })
 
   it('publishes the port that the dev server really took', () => {
@@ -71,7 +93,7 @@ describe('the runtime channel of the development servers', () => {
   })
 
   it('ignores a publication of a process that is not alive', () => {
-    publishBackendPublication({ repoRoot, mode: 'development', port: 8005 })
+    writeBackendPublication({ mode: 'development', port: 8005, pid: process.pid })
 
     rewritePublication(BACKEND_PUBLICATION_FILE, {
       mode: 'development',
@@ -86,7 +108,7 @@ describe('the runtime channel of the development servers', () => {
   })
 
   it('ignores a publication with a value that is not a port', () => {
-    publishBackendPublication({ repoRoot, mode: 'development', port: 8005 })
+    writeBackendPublication({ mode: 'development', port: 8005, pid: process.pid })
 
     rewritePublication(BACKEND_PUBLICATION_FILE, {
       mode: 'development',
@@ -98,7 +120,7 @@ describe('the runtime channel of the development servers', () => {
   })
 
   it('ignores a publication without a mode', () => {
-    publishBackendPublication({ repoRoot, mode: 'development', port: 8005 })
+    writeBackendPublication({ mode: 'development', port: 8005, pid: process.pid })
 
     rewritePublication(BACKEND_PUBLICATION_FILE, {
       port: 8005,

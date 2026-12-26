@@ -47,6 +47,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The admin SPA keeps the issues it had loaded when a request fails, shows the last status the admin asked for when two changes of the same issue overlap, and asks again for the page that failed when the retry is pressed. Detail: `front/CHANGELOG.md`.
 - The admin SPA tells apart the failure of the issue list, the failure of the issue detail and the failure of a status change, and the statuses of an issue live in one table that the filters, the detail and the badges share. Tracked in [issue #68](https://github.com/dowardev/glitchvy/issues/68). Detail: `front/CHANGELOG.md`.
 - The backfill of the issues works on the project it was asked for, says what it really rebuilds and groups the events with the same pipeline as the ingest. Tracked in [issue #65](https://github.com/dowardev/glitchvy/issues/65). Detail: `back/CHANGELOG.md`.
+- The stop script (`scripts/dev-stop.sh`) stops only the development servers of this repository: it recognizes the entrypoint of a dev server (`artisan serve` or the vite entrypoint) instead of a text pattern, so a process that only mentions those names is never stopped, and it exits with an error when it could not signal a server, so an automated run can retry instead of believing that the servers are gone.
+- The documentation of the ports agrees with the code: the target of the proxy follows the resolved port of the API (an explicit `VITE_GLITCHVY_PROXY_TARGET` in the shell overrides it for one run, a declaration in a file is ignored and reported), the generic file of the backend is the fallback of the last resort, and the channel of the runtime is how the other side learns the port that a server really took.
 
 ## [0.2.0] - 2026-11-08
 

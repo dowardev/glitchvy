@@ -26,6 +26,8 @@
 |
 */
 
+require_once __DIR__.'/env-shell.php';
+
 if (! function_exists('glitchvy_env_mode_name')) {
     /**
      * The name of a mode, when the value names one.
@@ -77,19 +79,13 @@ if (! function_exists('glitchvy_env_mode_name')) {
      */
     function glitchvy_env_mode_exported(): ?string
     {
-        $candidates = [
-            $_SERVER['APP_ENV'] ?? null,
-            $_ENV['APP_ENV'] ?? null,
-            getenv('APP_ENV') ?: null,
-        ];
+        $exported = glitchvy_env_shell_value('APP_ENV');
 
-        foreach ($candidates as $candidate) {
-            if (is_string($candidate) && trim($candidate) !== '') {
-                return glitchvy_env_mode_name($candidate);
-            }
+        if ($exported === null) {
+            return null;
         }
 
-        return null;
+        return glitchvy_env_mode_name($exported);
     }
 
     /**

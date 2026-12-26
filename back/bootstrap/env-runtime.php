@@ -29,27 +29,9 @@
 |
 */
 
-if (! function_exists('glitchvy_runtime_shell_value')) {
-    /**
-     * The value of an exported variable. An empty value counts as absent.
-     */
-    function glitchvy_runtime_shell_value(string $name): ?string
-    {
-        $candidates = [
-            $_SERVER[$name] ?? null,
-            $_ENV[$name] ?? null,
-            getenv($name) ?: null,
-        ];
+require_once __DIR__.'/env-shell.php';
 
-        foreach ($candidates as $candidate) {
-            if (is_string($candidate) && trim($candidate) !== '') {
-                return trim($candidate);
-            }
-        }
-
-        return null;
-    }
-
+if (! function_exists('glitchvy_runtime_dir')) {
     /**
      * The directory of the runtime.
      *
@@ -60,7 +42,7 @@ if (! function_exists('glitchvy_runtime_shell_value')) {
     function glitchvy_runtime_dir(array $context = []): string
     {
         $root = $context['repoRoot'] ?? dirname(__DIR__, 2);
-        $override = glitchvy_runtime_shell_value('GLITCHVY_RUNTIME_DIR');
+        $override = glitchvy_env_shell_value('GLITCHVY_RUNTIME_DIR');
 
         if ($override === null) {
             return $root.'/.dev-runtime';

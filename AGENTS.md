@@ -52,8 +52,10 @@ The rules that come with them:
   next source of the chain decides and the invalid declaration is reported.
 - The proxy of the dev server targets the resolved backend port, and it
   recomputes that target on every request: the API can publish its port
-  while the SPA is already running. A `VITE_GLITCHVY_PROXY_TARGET` in the
-  shell or in a file is **ignored** and reported: the model owns the target.
+  while the SPA is already running. An explicit `VITE_GLITCHVY_PROXY_TARGET`
+  in the **shell** overrides that target for one run; the same variable
+  declared in a file is ignored and reported, because the model owns the
+  target.
 - The dev server uses `strictPort: true`: a busy port is a failure with a
   clear message, never a silent jump to another port.
 - The allowlists of the API (CORS and Sanctum) name the origin the SPA
@@ -68,6 +70,7 @@ The rules that come with them:
 | The resolver of the frontend | `front/config/devPorts.ts` |
 | The env files of the mode | `front/config/envMode.ts` |
 | The resolver of the backend | `back/bootstrap/env-port.php` (with `back/bootstrap/env-mode.php`) |
+| The lookup of the shell | `back/bootstrap/env-shell.php` |
 | The channel of the runtime | `front/config/devRuntime.ts`, `back/bootstrap/env-runtime.php` |
 | The allowlist that follows the dev server | `back/app/Http/Middleware/RefreshDevRuntimeOrigins.php` |
 | The dev server (port, `strictPort`, proxy) | `front/vite.config.ts` |
@@ -81,19 +84,22 @@ reads the port the model resolved.
 ### The channel of the runtime
 
 A port that only the command line of a server names (`artisan serve
---port=9000`) is invisible to the other side: it lives in the command of
-that server. The two servers publish the port they really took in
-`.dev-runtime/` (ignored by git; `GLITCHVY_RUNTIME_DIR` moves that directory
-for a test or a parallel clone):
+--port=9000`) is not visible through the env files: it lives in the command
+of that server. The other side learns it through the channel of the runtime,
+where the two servers publish the port they really took in `.dev-runtime/`
+(ignored by git; `GLITCHVY_RUNTIME_DIR` moves that directory for a test or
+a parallel clone):
 
 | File | Written by | Read by |
 |---|---|---|
-| `.dev-runtime/backend.json` | the API (`back/bootstrap/env-port.php`) | the SPA (`front/config/devPorts.ts`) |
+| `.dev-runtime/backend.json` | the API (`back/bootstrap/env-runtime.php`) | the SPA (`front/config/devPorts.ts`) |
 | `.dev-runtime/frontend.json` | the SPA (`front/config/devRuntime.ts`) | the API (`back/bootstrap/env-runtime.php`) |
 
 A publication carries the port, the host and the PID of the process: a reader
 rejects a publication whose process is dead, so a port that a finished
-server left behind never decides anything.
+server left behind never decides anything. Each side owns its own writer:
+the frontend publishes from TypeScript and the backend publishes from PHP,
+so the protocol of the file has one implementation per side.
 
 ### The commands
 
@@ -105,8 +111,11 @@ pnpm dev:sdk      # the SDK
 ```
 
 The stop script stops the servers **by process**, never by port: it only
-stops the processes whose working directory is inside this repository, so a
-foreign process that happens to sit on one of the ports is never touched.
+stops the processes whose working directory is inside this repository AND
+whose command line names the entrypoint of a development server (`artisan
+serve` or the vite entrypoint), so a foreign process, or a process that
+only mentions those names, is never touched. It exits with an error when it
+could not signal a server, so an automated run can retry.
 
 ### Moving a port for one run
 
@@ -117,9 +126,10 @@ BACK_PORT=9000 FRONT_PORT=5174 pnpm dev:admin   # the proxy follows 9000
 ```
 
 A `--port` of the command line (`artisan serve --port=9000`, `pnpm dev
---port=5174`) lives in the command of that server only: the other side of
-the monorepo cannot see it. The dev server reports it and names the variable
-to export instead.
+--port=5174`) lives in the command of that server: the other side of the
+monorepo learns it through the publication of the runtime channel. The dev
+server reports it and names the variable to export instead, for the runs
+that cannot rely on the publication.
 
 ## The verification chain
 

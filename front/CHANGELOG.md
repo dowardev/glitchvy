@@ -35,6 +35,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The frontend defined a second writer of the publication of the backend, without a production consumer, so the protocol of the file could drift between two implementations of it. The frontend only reads that publication now: the server owns the writer.
+- The template of the mode, the README of the frontend and `AGENTS.md` did not describe the same contract of the target of the proxy. They agree now: the target follows the resolved port of the API, an explicit `VITE_GLITCHVY_PROXY_TARGET` in the shell overrides it for one run, and the same variable declared in a file is ignored and reported.
 - The failure of the issue list, the failure of the issue detail and the failure of a status change shared one observable: a failure of the detail or of a status change was shown as the failure of the list, and the failure of the list was shown as the failure of the detail. The store keeps one error per operation now (`listError`, `detailError`, `statusError`), and each operation clears and writes only its own. Tracked in [issue #68](https://github.com/dowardev/glitchvy/issues/68).
 - The filter of the issue list had two owners of the same value: the `v-model` of the component and the handler of its event both wrote the filters. The parent owns the value of the filters now, and the component reports its change once.
 - The statuses of an issue were written down in three places: the filter of the list, the detail of an issue and the badge of the list, and every one of them had to be kept in sync by hand. The table of the statuses lives in `src/domain/issueStatus.ts` now, and the filter, the detail and the badges read their options and their colour from there.
