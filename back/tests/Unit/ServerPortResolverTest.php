@@ -18,7 +18,19 @@ require_once __DIR__.'/../../bootstrap/env-port.php';
  */
 class ServerPortResolverTest extends TestCase
 {
+    /**
+     * The variables of the shell that these tests clear.
+     */
+    private const SHELL_VARIABLES = ['BACK_PORT', 'SERVER_PORT', 'FRONT_PORT', 'APP_ENV'];
+
     private string $fixtureDir;
+
+    /**
+     * The variables of the shell, as they were before the test cleared them.
+     *
+     * @var array<string, array{shell: string|false, env: string|null, server: string|null}>
+     */
+    private array $shellState = [];
 
     protected function setUp(): void
     {
@@ -29,12 +41,14 @@ class ServerPortResolverTest extends TestCase
         mkdir($this->fixtureDir.'/back', 0o777, true);
         mkdir($this->fixtureDir.'/front', 0o777, true);
 
+        $this->captureShell();
         $this->clearShell();
     }
 
     protected function tearDown(): void
     {
         $this->clearShell();
+        $this->restoreShell();
         $this->removeDirectory($this->fixtureDir);
 
         parent::tearDown();
@@ -247,6 +261,27 @@ class ServerPortResolverTest extends TestCase
         $this->assertSame('production', glitchvy_env_mode($this->fixtureDir.'/back'));
     }
 
+    public function test_the_tests_of_the_resolver_put_the_environment_of_the_process_back(): void
+    {
+        // The environment of the process is shared by every test of the
+        // run: these tests clear the variables of the shell, so they put
+        // them back. Without that, the tests that run after them find an
+        // APP_ENV that is gone, and Laravel falls back to production.
+        putenv('APP_ENV=staging');
+        $_ENV['APP_ENV'] = 'staging';
+
+        $this->captureShell();
+        $this->clearShell();
+
+        $this->assertFalse(getenv('APP_ENV'));
+        $this->assertArrayNotHasKey('APP_ENV', $_ENV);
+
+        $this->restoreShell();
+
+        $this->assertSame('staging', getenv('APP_ENV'));
+        $this->assertSame('staging', $_ENV['APP_ENV']);
+    }
+
     public function test_a_mode_of_local_names_no_file_that_decides(): void
     {
         // `local` is not a mode: the local variants never decide a port,
@@ -300,9 +335,69 @@ class ServerPortResolverTest extends TestCase
         file_put_contents($this->fixtureDir.'/'.$dir.'/'.$name, $content);
     }
 
+    /**
+     * The value of a variable of the shell, in every place it can live.
+     *
+     * @return array{shell: string|false, env: string|null, server: string|null}
+     */
+    private function shellValue(string $name): array
+    {
+        $shell = getenv($name);
+
+        return [
+            'shell' => $shell === false ? false : $shell,
+            'env' => $_ENV[$name] ?? null,
+            'server' => $_SERVER[$name] ?? null,
+        ];
+    }
+
+    /**
+     * Capture the variables of the shell, before the test clears them.
+     */
+    private function captureShell(): void
+    {
+        $this->shellState = [];
+
+        foreach (self::SHELL_VARIABLES as $name) {
+            $this->shellState[$name] = $this->shellValue($name);
+        }
+    }
+
+    /**
+     * Put the variables of the shell back, as they were.
+     *
+     * The environment of the process is shared by every test of the run:
+     * a variable that these tests leave cleared changes the environment of
+     * Laravel in the tests that run after them. Without an env file, an
+     * APP_ENV that is gone makes Laravel fall back to production, and
+     * that turns the demo data of the admin into a refused request.
+     */
+    private function restoreShell(): void
+    {
+        foreach ($this->shellState as $name => $state) {
+            if ($state['shell'] === false) {
+                putenv($name);
+            } else {
+                putenv($name.'='.$state['shell']);
+            }
+
+            if ($state['env'] === null) {
+                unset($_ENV[$name]);
+            } else {
+                $_ENV[$name] = $state['env'];
+            }
+
+            if ($state['server'] === null) {
+                unset($_SERVER[$name]);
+            } else {
+                $_SERVER[$name] = $state['server'];
+            }
+        }
+    }
+
     private function clearShell(): void
     {
-        foreach (['BACK_PORT', 'SERVER_PORT', 'FRONT_PORT', 'APP_ENV'] as $name) {
+        foreach (self::SHELL_VARIABLES as $name) {
             putenv($name);
             unset($_SERVER[$name], $_ENV[$name]);
         }
