@@ -54,11 +54,35 @@ skip() {
 # the helpers it calls are loaded together.
 load_function() {
     local script="$1" names="$2" target="$3"
-    # The braces are counted outside strings and comments, so a function
-    # with braces inside them is still extracted whole.
-    awk -v names="$names" '
-        function scan(line,   i, c, quote, out) {
-            out = 0; quote = ""; i = 1
+    local name
+
+    : > "$target"
+
+    for name in $names; do
+        extract_function "$script" "$name" "$target"
+    done
+
+    # The named exit codes of the script travel with the function.
+    grep -E "^readonly EXIT_[A-Z_]+=" "$script" >> "$target" || true
+}
+
+# Extract one function and nothing else.
+#
+# The function is located by its own header and it ends where its own
+# braces end. The braces are counted outside strings and comments, and the
+# body of a heredoc is not code: a brace inside a heredoc would otherwise
+# unbalance the count and the extraction would run past the end of the
+# function, copying the code that follows it into the isolated file.
+# That code is executable when the file is sourced, so the extraction
+# fails loudly instead of loading it.
+extract_function() {
+    local script="$1" name="$2" target="$3"
+    local chunk
+    chunk="$(mktemp)"
+
+    awk -v name="$name" '
+        function scan(line,   i, c, quote, out, word) {
+            out = 0; quote = ""; i = 1; heredoc = ""
             while (i <= length(line)) {
                 c = substr(line, i, 1)
                 if (quote != "") {
@@ -67,6 +91,21 @@ load_function() {
                     quote = c
                 } else if (c == "#") {
                     break
+                } else if (c == "<" && substr(line, i + 1, 1) == "<") {
+                    # The start of a heredoc: its body is text, not code.
+                    word = ""
+                    if (match(substr(line, i + 2), /^[[:space:]]*["'"'"']?[A-Za-z_][A-Za-z0-9_]*["'"'"']?/)) {
+                        word = substr(line, i + 2, RLENGTH)
+                        sub(/^[[:space:]]*/, "", word)
+                        gsub(/["'"'"']/, "", word)
+                    }
+                    if (word != "") {
+                        heredoc = word
+                        i += 2 + RLENGTH
+                        continue
+                    }
+                    i += 2
+                    continue
                 } else if (c == "{") {
                     out++
                 } else if (c == "}") {
@@ -76,22 +115,41 @@ load_function() {
             }
             return out
         }
-        BEGIN {
-            count = split(names, list, " ")
-            pattern = ""
-            for (i = 1; i <= count; i++) {
-                pattern = pattern (i > 1 ? "|" : "") "^" list[i] "\\(\\)[[:space:]]*\\{"
+        BEGIN { pattern = "^" name "\\(\\)[[:space:]]*\\{" }
+        !inside && $0 ~ pattern { inside = 1; depth = 0; body = "" }
+        inside {
+            body = body $0 "\n"
+            if (heredoc != "") {
+                # The body of the heredoc: it ends with its terminator.
+                term = $0
+                sub(/^[[:space:]]*/, "", term)
+                if (term == heredoc) { heredoc = "" }
+            } else {
+                depth += scan($0)
+                if (depth <= 0) { inside = 0 }
             }
         }
-        !inside && $0 ~ pattern { inside = 1; depth = 0 }
-        inside {
-            print
-            depth += scan($0)
-            if (depth <= 0) { inside = 0 }
-        }
-    ' "$script" > "$target"
-    # The named exit codes of the script travel with the function.
-    grep -E "^readonly EXIT_[A-Z_]+=" "$script" >> "$target" || true
+        END { printf "%s", body }
+    ' "$script" > "$chunk"
+
+    if ! grep -qE "^$name\(\)[[:space:]]*\{" "$chunk"; then
+        echo "  [FAIL] the loader extracts '$name' in isolation" "not found in $script"
+        rm -f "$chunk"
+        return 1
+    fi
+
+    # Only the requested function may reach the isolated file: any other
+    # function header means that the extraction ran past its end.
+    local others
+    others="$(grep -E "^[A-Za-z_][A-Za-z0-9_]*\(\)[[:space:]]*\{" "$chunk" | grep -vE "^$name\(\)[[:space:]]*\{" || true)"
+    if [ -n "$others" ]; then
+        echo "  [FAIL] the loader extracts '$name' in isolation" "it copied another function: $others"
+        rm -f "$chunk"
+        return 1
+    fi
+
+    cat "$chunk" >> "$target"
+    rm -f "$chunk"
 }
 
 # ============================================================
@@ -970,6 +1028,50 @@ section "scripts/dev-stop.sh — the matcher of the development servers"
 # failure when it could not signal a server.
 
 stop_dir="$(mktemp -d)"
+
+# ============================================================
+section "the loader of the tests — it extracts one function in isolation"
+# ============================================================
+# The harness sources the file it extracts, so the file must hold the
+# requested function and nothing else. A brace inside a heredoc is text
+# and not code: if the extraction counted it, it would run past the end
+# of the function and load the code that follows it.
+
+loader_dir="$(mktemp -d)"
+cat > "$loader_dir/sample.sh" <<'SAMPLE'
+sample_one() {
+    cat <<SAMPLE_HEREDOC
+{
+SAMPLE_HEREDOC
+    echo "one"
+}
+sample_intervening() {
+    echo "intervening"
+}
+sample_two() {
+    echo "two"
+}
+SAMPLE
+
+load_function "$loader_dir/sample.sh" "sample_one sample_two" "$loader_dir/isolated.sh"
+
+if grep -q "sample_intervening" "$loader_dir/isolated.sh"; then
+    fail "the loader extracts the requested functions only" "it copied the function that follows them"
+else
+    pass "the loader extracts the requested functions only"
+fi
+
+if grep -q "sample_one()" "$loader_dir/isolated.sh" && grep -q "sample_two()" "$loader_dir/isolated.sh"; then
+    pass "the loader extracts every requested function"
+else
+    fail "the loader extracts every requested function" "a requested function is missing"
+fi
+
+if grep -q "sample_intervening" "$loader_dir/isolated.sh"; then
+    fail "the isolated file holds no other function" "the intervening function is there"
+else
+    pass "the isolated file holds no other function"
+fi
 
 load_function "$DEV_STOP_SCRIPT" "dev_interpreter_branch dev_server_matches_argv" "$stop_dir/matches.sh"
 load_function "$DEV_STOP_SCRIPT" "stop_exit_code" "$stop_dir/exit_code.sh"
