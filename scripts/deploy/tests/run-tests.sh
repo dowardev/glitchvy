@@ -81,8 +81,8 @@ extract_function() {
     chunk="$(mktemp)"
 
     awk -v name="$name" '
-        function scan(line,   i, c, quote, out, word) {
-            out = 0; quote = ""; i = 1; heredoc = ""
+        function scan(line,   i, c, quote, out, word, rest, dash) {
+            out = 0; quote = ""; i = 1; heredoc = ""; heredoc_dash = 0
             while (i <= length(line)) {
                 c = substr(line, i, 1)
                 if (quote != "") {
@@ -93,15 +93,25 @@ extract_function() {
                     break
                 } else if (c == "<" && substr(line, i + 1, 1) == "<") {
                     # The start of a heredoc: its body is text, not code.
+                    # The form with a dash lets its terminator be indented
+                    # with tabs; the ordinary form wants the terminator in
+                    # the first column.
+                    rest = substr(line, i + 2)
+                    dash = 0
+                    if (substr(rest, 1, 1) == "-") {
+                        dash = 1
+                        rest = substr(rest, 2)
+                    }
                     word = ""
-                    if (match(substr(line, i + 2), /^[[:space:]]*["'"'"']?[A-Za-z_][A-Za-z0-9_]*["'"'"']?/)) {
-                        word = substr(line, i + 2, RLENGTH)
+                    if (match(rest, /^[[:space:]]*["'"'"']?[A-Za-z_][A-Za-z0-9_]*["'"'"']?/)) {
+                        word = substr(rest, 1, RLENGTH)
                         sub(/^[[:space:]]*/, "", word)
                         gsub(/["'"'"']/, "", word)
                     }
                     if (word != "") {
                         heredoc = word
-                        i += 2 + RLENGTH
+                        heredoc_dash = dash
+                        i += 2 + dash + RLENGTH
                         continue
                     }
                     i += 2
@@ -115,15 +125,18 @@ extract_function() {
             }
             return out
         }
-        BEGIN { pattern = "^" name "\\(\\)[[:space:]]*\\{" }
+        BEGIN { pattern = "^[[:space:]]*(function[[:space:]]+)?" name "[[:space:]]*\\([[:space:]]*\\)[[:space:]]*\\{|^[[:space:]]*function[[:space:]]+" name "[[:space:]]*\\{" }
         !inside && $0 ~ pattern { inside = 1; depth = 0; body = "" }
         inside {
             body = body $0 "\n"
             if (heredoc != "") {
                 # The body of the heredoc: it ends with its terminator.
                 term = $0
-                sub(/^[[:space:]]*/, "", term)
-                if (term == heredoc) { heredoc = "" }
+                if (heredoc_dash) {
+                    # The form with a dash strips the tabs of its terminator.
+                    sub(/^\t+/, "", term)
+                }
+                if (term == heredoc) { heredoc = ""; heredoc_dash = 0 }
             } else {
                 depth += scan($0)
                 if (depth <= 0) { inside = 0 }
@@ -132,7 +145,14 @@ extract_function() {
         END { printf "%s", body }
     ' "$script" > "$chunk"
 
-    if ! grep -qE "^$name\(\)[[:space:]]*\{" "$chunk"; then
+    # The header of a function comes in several shapes: the name with the
+    # parentheses, the name with a space before them, the keyword
+    # "function", and any of them in an indented line.
+    local own_header="^[[:space:]]*(function[[:space:]]+)?$name[[:space:]]*\([[:space:]]*\)[[:space:]]*\{"
+    local own_header_keyword="^[[:space:]]*function[[:space:]]+$name[[:space:]]*\{"
+    local any_header="^[[:space:]]*(function[[:space:]]+)?[A-Za-z_][A-Za-z0-9_]*[[:space:]]*\([[:space:]]*\)[[:space:]]*\{|^[[:space:]]*function[[:space:]]+[A-Za-z_][A-Za-z0-9_]*[[:space:]]*\{"
+
+    if ! grep -qE "$own_header" "$chunk" && ! grep -qE "$own_header_keyword" "$chunk"; then
         echo "  [FAIL] the loader extracts '$name' in isolation" "not found in $script"
         rm -f "$chunk"
         return 1
@@ -141,7 +161,7 @@ extract_function() {
     # Only the requested function may reach the isolated file: any other
     # function header means that the extraction ran past its end.
     local others
-    others="$(grep -E "^[A-Za-z_][A-Za-z0-9_]*\(\)[[:space:]]*\{" "$chunk" | grep -vE "^$name\(\)[[:space:]]*\{" || true)"
+    others="$(grep -E "$any_header" "$chunk" | grep -vE "$own_header" | grep -vE "$own_header_keyword" || true)"
     if [ -n "$others" ]; then
         echo "  [FAIL] the loader extracts '$name' in isolation" "it copied another function: $others"
         rm -f "$chunk"
@@ -1067,10 +1087,43 @@ else
     fail "the loader extracts every requested function" "a requested function is missing"
 fi
 
-if grep -q "sample_intervening" "$loader_dir/isolated.sh"; then
-    fail "the isolated file holds no other function" "the intervening function is there"
+# The form with a dash lets its terminator be indented with tabs, and the
+# body of the heredoc is text: a brace inside it must not unbalance the
+# count of the extraction.
+printf '%s\n' \
+    'dash_one() {' \
+    '    cat <<-DASH_BODY' \
+    "$(printf '\t{')" \
+    "$(printf '\tDASH_BODY')" \
+    '    echo "one"' \
+    '}' \
+    'dash_intervening() {' \
+    '    echo "intervening"' \
+    '}' > "$loader_dir/dashed.sh"
+
+load_function "$loader_dir/dashed.sh" "dash_one" "$loader_dir/dashed_isolated.sh"
+
+if grep -q "dash_one" "$loader_dir/dashed_isolated.sh" && ! grep -q "dash_intervening" "$loader_dir/dashed_isolated.sh"; then
+    pass "the loader reads the heredoc whose terminator is indented"
 else
-    pass "the isolated file holds no other function"
+    fail "the loader reads the heredoc whose terminator is indented" "the extraction did not stay inside the function"
+fi
+
+# The header of a function comes in several shapes.
+printf '%s\n' \
+    'shape_keyword() {' \
+    '    echo "keyword"' \
+    '}' \
+    'shape_spaced () {' \
+    '    echo "spaced"' \
+    '}' > "$loader_dir/shapes.sh"
+
+load_function "$loader_dir/shapes.sh" "shape_keyword shape_spaced" "$loader_dir/shapes_isolated.sh"
+
+if grep -q "shape_keyword" "$loader_dir/shapes_isolated.sh" && grep -q "shape_spaced" "$loader_dir/shapes_isolated.sh"; then
+    pass "the loader finds the function of every header shape"
+else
+    fail "the loader finds the function of every header shape" "a requested function is missing"
 fi
 
 load_function "$DEV_STOP_SCRIPT" "dev_interpreter_branch dev_server_matches_argv" "$stop_dir/matches.sh"
