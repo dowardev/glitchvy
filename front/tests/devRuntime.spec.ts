@@ -149,16 +149,24 @@ describe('the runtime channel of the development servers', () => {
  * The backend owns the writer of that file, so the frontend only reads it:
  * the only source of the package that names it is the module that reads
  * it.
+ *
+ * The scan looks for the name of the constant and for its value, so a
+ * second writer is seen whether it imports the constant or writes the
+ * path of the file by hand. It walks the whole package of production: the
+ * sources of the root of the package are production sources too.
  */
 function sourcesThatNameTheBackendPublication(): string[] {
   const frontRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..')
   const found: string[] = []
 
-  for (const directory of ['config', 'src', 'scripts']) {
-    for (const file of sourceFiles(join(frontRoot, directory))) {
-      if (readFileSync(file, 'utf8').includes(BACKEND_PUBLICATION_FILE)) {
-        found.push(relative(frontRoot, file))
-      }
+  for (const file of productionSources(frontRoot)) {
+    const contents = readFileSync(file, 'utf8')
+
+    if (
+      contents.includes('BACKEND_PUBLICATION_FILE') ||
+      contents.includes(BACKEND_PUBLICATION_FILE)
+    ) {
+      found.push(relative(frontRoot, file))
     }
   }
 
@@ -166,16 +174,24 @@ function sourcesThatNameTheBackendPublication(): string[] {
 }
 
 /**
- * The source files of a directory of the frontend.
+ * The production sources of the frontend.
+ *
+ * The tests of the package are not production, and neither are the
+ * installed dependencies nor the build of the SPA.
  */
-function sourceFiles(directory: string): string[] {
+function productionSources(directory: string): string[] {
+  const ignored = new Set(['node_modules', 'dist', 'coverage', 'tests'])
   const files: string[] = []
 
   for (const entry of readdirSync(directory)) {
     const path = join(directory, entry)
 
+    if (ignored.has(entry)) {
+      continue
+    }
+
     if (statSync(path).isDirectory()) {
-      files.push(...sourceFiles(path))
+      files.push(...productionSources(path))
 
       continue
     }
