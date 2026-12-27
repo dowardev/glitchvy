@@ -1085,6 +1085,15 @@ section "scripts/dev-stop.sh — the matcher of the development servers"
 
 stop_dir="$(mktemp -d)"
 
+# The scan does not read the executable of every process: the interpreter
+# of the arguments already decides the branch, and a fork per process of
+# the machine is what made the stop script slow.
+if grep -q '/proc/\$pid/exe' "$DEV_STOP_SCRIPT"; then
+    fail "the scan does not read the executable of the processes" "it reads the executable of every process"
+else
+    pass "the scan does not read the executable of the processes"
+fi
+
 # ============================================================
 section "the loader of the tests — it extracts one function in isolation"
 # ============================================================

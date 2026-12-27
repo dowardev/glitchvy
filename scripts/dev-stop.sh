@@ -199,7 +199,7 @@ dev_server_matches_argv() {
 # it, and it is a development server when its arguments name the entrypoint
 # of a dev server with the command that starts it.
 dev_server_pids() {
-    local pid cwd exe
+    local pid cwd
     local -a argv
 
     for pid in /proc/[0-9]*; do
@@ -224,15 +224,12 @@ dev_server_pids() {
         # test reads the name of the interpreter without a fork: the scan
         # visits every process of the machine, and a fork per process is
         # the difference between seconds and minutes.
+        #
+        # The interpreter of the arguments is also what excludes the
+        # wrappers: a shell that runs the server (`bash -c 'php artisan
+        # serve'`) names a shell as its interpreter, and the server
+        # itself is matched by its own arguments.
         dev_interpreter_branch "${argv[0]}" || continue
-
-        # A shell that merely mentions the entrypoint is not the server:
-        # `bash -c 'php artisan serve'` is a wrapper around one, and the
-        # server itself is already matched by its own arguments.
-        exe="$(readlink -f "/proc/$pid/exe" 2> /dev/null || echo '')"
-        case "${exe##*/}" in
-            bash|sh|dash|zsh|ksh|fish) continue ;;
-        esac
 
         dev_server_matches_argv "${argv[@]}" || continue
 
