@@ -317,6 +317,16 @@ describe('the runtime channel of the development servers', () => {
     ).toBe(true)
   })
 
+  it('reads the path that a template carries in its interpolation', () => {
+    // A literal that lives inside the interpolation of a template names
+    // the file, because the template writes that literal at run time.
+    expect(
+      writesTheBackendPublication(
+        "writeFileSync(join(root, `${'backend.json'}`), '{}')",
+      ),
+    ).toBe(true)
+  })
+
   it('scans the sources of every extension that the package ships', () => {
     const directory = join(repoRoot, 'sources')
 
@@ -467,7 +477,10 @@ interface Literal {
  * comment carries no mention of the constant.
  *
  * The scan knows the interpolations of a template: an interpolation is
- * code, so the constant that it carries is a mention of the constant.
+ * code, so the constant that it carries is a mention of the constant,
+ * and the literals that it carries compose the name of the file with the
+ * text that surrounds them, because the template writes them together at
+ * run time.
  */
 function scanLiterals(text: string): { literals: Literal[]; code: string } {
   const code = text.split('')
@@ -513,6 +526,20 @@ function scanLiterals(text: string): { literals: Literal[]; code: string } {
       let cursor = index + 1
       let value = ''
       let erased = start
+      const firstJoined = joined
+      let first = true
+
+      // A template can carry several pieces: the text that it holds and
+      // the literals of its interpolations compose one name at run time,
+      // so each of them is a piece of that name.
+      const pushPiece = (piece: Literal): void => {
+        if (piece.value === '') {
+          return
+        }
+
+        literals.push(piece)
+        first = false
+      }
 
       while (cursor < text.length) {
         if (text[cursor] === '\\') {
@@ -535,6 +562,8 @@ function scanLiterals(text: string): { literals: Literal[]; code: string } {
           // is not code
           value += text.slice(erased, cursor)
           eraseRange(code, erased, cursor)
+          pushPiece({ value, joined: first ? firstJoined : true })
+          value = ''
 
           // the interpolation is code: the constant that it carries is a
           // mention of the constant
@@ -543,6 +572,15 @@ function scanLiterals(text: string): { literals: Literal[]; code: string } {
 
           for (let position = 0; position < scan.code.length; position += 1) {
             code[cursor + 2 + position] = scan.code[position]
+          }
+
+          // the literals of the interpolation compose the name of the file
+          // with the text of the template that surrounds them
+          for (const [position, literal] of scan.literals.entries()) {
+            pushPiece({
+              value: literal.value,
+              joined: first ? firstJoined : position === 0 ? true : literal.joined,
+            })
           }
 
           erased = close + 1
@@ -566,7 +604,8 @@ function scanLiterals(text: string): { literals: Literal[]; code: string } {
         }
       }
 
-      literals.push({ value, joined })
+      pushPiece({ value, joined: first ? firstJoined : true })
+
       joined = false
       index = cursor + 1
       continue
