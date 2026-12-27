@@ -327,6 +327,32 @@ describe('the runtime channel of the development servers', () => {
     ).toBe(true)
   })
 
+  it('does not compose the name of the file out of fragments that an unknown value separates', () => {
+    // The fragments of a template that an unknown value separates do not
+    // compose the name of the file: the value that the interpolation
+    // carries at run time is not known, so the path of the write is the
+    // path of another file.
+    expect(
+      writesTheBackendPublication(
+        [
+          "const suffix = 'x'",
+          "writeFileSync(`back${suffix}end.json`, '{}')",
+        ].join('\n'),
+      ),
+    ).toBe(false)
+  })
+
+  it('composes the name of the file out of fragments that a known value joins', () => {
+    // An interpolation whose value is known composes the name of the
+    // file with the text that surrounds it, because the template writes
+    // them together at run time.
+    expect(
+      writesTheBackendPublication(
+        "writeFileSync(`back${'end'}.json`, '{}')",
+      ),
+    ).toBe(true)
+  })
+
   it('reads the write that lives inside the interpolation of a template as a write', () => {
     // The interpolation of a template is code, so a write that lives
     // inside it is a write: the one scan of the source has to say the
@@ -476,8 +502,9 @@ const WRITE_CALLS: Array<[string, number]> = [
 /**
  * A literal of an expression.
  *
- * The literal knows the text that joins it to the next one: only a `+`
- * joins two literals that compose the name of the file at run time.
+ * The literal knows whether it continues the name that the previous
+ * literal composed: only a `+` joins two literals that compose the name
+ * of the file at run time.
  */
 interface Literal {
   value: string
@@ -500,7 +527,10 @@ interface Literal {
  * code, so the constant that it carries is a mention of the constant,
  * and the literals that it carries compose the name of the file with the
  * text that surrounds them, because the template writes them together at
- * run time.
+ * run time. The composition only holds when the value of the
+ * interpolation is known: an interpolation that carries code separates
+ * the pieces, because the name that the template writes at run time is
+ * the name of another file.
  *
  * The scan returns the parts that are not code, so one scan says what is
  * code and what is not: the text of a template is not code, and its
@@ -558,6 +588,12 @@ function scanSource(text: string): {
       const firstJoined = joined
       let first = true
 
+      // Whether the piece that comes next continues the name that the
+      // previous piece composed: an interpolation of an unknown value
+      // separates the pieces, because the value that it carries at run
+      // time is not known.
+      let continues = false
+
       // A template can carry several pieces: the text that it holds and
       // the literals of its interpolations compose one name at run time,
       // so each of them is a piece of that name.
@@ -592,7 +628,7 @@ function scanSource(text: string): {
           value += text.slice(erased, cursor)
           eraseRange(code, erased, cursor)
           nonCode.push([erased, cursor])
-          pushPiece({ value, joined: first ? firstJoined : true })
+          pushPiece({ value, joined: first ? firstJoined : continues })
           value = ''
 
           // the interpolation is code: the constant that it carries is a
@@ -608,15 +644,26 @@ function scanSource(text: string): {
             nonCode.push([from + cursor + 2, to + cursor + 2])
           }
 
+          // the value of the interpolation is known when it only carries
+          // literals: the pieces that it separates compose the name of
+          // the file only when the value that it carries is known
+          const known = isKnownAtRunTime(scan.code)
+
           // the literals of the interpolation compose the name of the file
           // with the text of the template that surrounds them
           for (const [position, literal] of scan.literals.entries()) {
             pushPiece({
               value: literal.value,
-              joined: first ? firstJoined : position === 0 ? true : literal.joined,
+              joined:
+                position === 0
+                  ? first
+                    ? firstJoined
+                    : known
+                  : literal.joined,
             })
           }
 
+          continues = known
           erased = close + 1
           cursor = close + 1
           continue
@@ -641,7 +688,7 @@ function scanSource(text: string): {
         nonCode.push([index, Math.min(cursor + 1, text.length)])
       }
 
-      pushPiece({ value, joined: first ? firstJoined : true })
+      pushPiece({ value, joined: first ? firstJoined : continues })
 
       joined = false
       index = cursor + 1
@@ -658,6 +705,21 @@ function scanSource(text: string): {
   }
 
   return { literals, code: code.join(''), nonCode }
+}
+
+/**
+ * Whether the value of an interpolation is known at run time.
+ *
+ * An interpolation that only carries literals has a known value: its
+ * literals compose it. An interpolation that carries code has an unknown
+ * value, so the pieces of the template that it separates do not compose
+ * the name of the file: the name that the template writes at run time is
+ * the name of another file.
+ */
+function isKnownAtRunTime(code: string): boolean {
+  const rest = code.replace(/[\s'"`]/g, '')
+
+  return rest === '' || /^\++$/.test(rest)
 }
 
 /**
