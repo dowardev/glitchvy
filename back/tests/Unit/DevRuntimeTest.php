@@ -5,6 +5,7 @@
 
 namespace Tests\Unit;
 
+use PHPUnit\Framework\ExpectationFailedException;
 use PHPUnit\Framework\TestCase;
 
 require_once __DIR__.'/../../bootstrap/env-runtime.php';
@@ -141,25 +142,44 @@ class DevRuntimeTest extends TestCase
         $this->assertIsArray($published);
 
         // The captures stand for what the writer publishes, so they carry
-        // the same fields, in the same order and with the same types. A
-        // capture that drifts away from the writer is a second protocol.
+        // the same fields and with the same types. A capture that drifts
+        // away from the writer is a second protocol.
         foreach (['live', 'stale'] as $capture) {
-            $fixture = $this->capture($capture);
-
-            $this->assertSame(
-                array_keys($published),
-                array_keys($fixture),
-                'the capture '.$capture.' carries the fields that the backend publishes',
-            );
-
-            foreach ($published as $field => $value) {
-                $this->assertSame(
-                    gettype($value),
-                    gettype($fixture[$field]),
-                    'the field '.$field.' of the capture '.$capture.' has the type that the backend publishes',
-                );
-            }
+            $this->assertSameShape($published, $this->capture($capture), 'the capture '.$capture);
         }
+    }
+
+    public function test_a_capture_with_the_fields_in_another_order_is_the_same_publication(): void
+    {
+        $file = glitchvy_runtime_publish_backend('development', 8321);
+
+        $published = json_decode((string) file_get_contents($file), true);
+
+        $this->assertIsArray($published);
+
+        // The order of the fields is not part of the protocol: a capture
+        // that carries them in another order is the same publication.
+        $this->assertSameShape(
+            $published,
+            array_reverse($published, true),
+            'the capture with the fields in another order',
+        );
+    }
+
+    public function test_a_capture_that_loses_a_field_is_not_the_same_publication(): void
+    {
+        $file = glitchvy_runtime_publish_backend('development', 8321);
+
+        $published = json_decode((string) file_get_contents($file), true);
+
+        $this->assertIsArray($published);
+
+        $without = $published;
+        unset($without['startedAt']);
+
+        $this->expectException(ExpectationFailedException::class);
+
+        $this->assertSameShape($published, $without, 'the capture without a field');
     }
 
     public function test_the_captures_name_a_process_that_is_alive_or_a_process_that_is_gone(): void
@@ -282,6 +302,40 @@ class DevRuntimeTest extends TestCase
     private function runtimeFile(string $name): string
     {
         return $this->fixtureDir.'/runtime/'.$name;
+    }
+
+    /**
+     * Asserts that a capture carries the shape of the publication that
+     * the backend writes.
+     *
+     * The shape is the set of the fields and the type of each one: the
+     * order of the fields is not part of the protocol, so a capture that
+     * carries them in another order is the same publication.
+     *
+     * @param  array<string, mixed>  $published
+     * @param  array<string, mixed>  $capture
+     */
+    private function assertSameShape(array $published, array $capture, string $context): void
+    {
+        $fields = array_keys($published);
+        sort($fields);
+
+        $capturedFields = array_keys($capture);
+        sort($capturedFields);
+
+        $this->assertSame(
+            $fields,
+            $capturedFields,
+            $context.' carries the fields that the backend publishes',
+        );
+
+        foreach ($published as $field => $value) {
+            $this->assertSame(
+                gettype($value),
+                gettype($capture[$field]),
+                'the field '.$field.' of '.$context.' has the type that the backend publishes',
+            );
+        }
     }
 
     /**
