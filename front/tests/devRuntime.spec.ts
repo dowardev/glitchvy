@@ -303,6 +303,20 @@ describe('the runtime channel of the development servers', () => {
     ).toBe(true)
   })
 
+  it('reads a division that follows an increment as a division', () => {
+    // The slash of a division that follows an increment is not the start
+    // of a regular expression, so the literal that the same line carries
+    // is still read, and the write that uses that variable is a writer.
+    expect(
+      writesTheBackendPublication(
+        [
+          "const file = count++ / total + '/backend.json'",
+          "writeFileSync(file, '{}')",
+        ].join('\n'),
+      ),
+    ).toBe(true)
+  })
+
   it('scans the sources of every extension that the package ships', () => {
     const directory = join(repoRoot, 'sources')
 
@@ -646,6 +660,10 @@ const CHARACTERS_BEFORE_A_REGEX = new Set([
  * opens a regular expression follows an operator, an opening bracket or a
  * word that introduces a value.
  *
+ * The slash that follows an increment or a decrement is a division: the
+ * `++` and the `--` are postfix operators, so `count++ / total` divides
+ * and it does not open a regular expression.
+ *
  * The scan reads the text that it receives, so a literal that it holds
  * keeps its quote: a division that follows a literal is not a regular
  * expression.
@@ -664,6 +682,20 @@ function opensARegexLiteral(text: string, index: number): boolean {
   const character = text[cursor]
 
   if (!/[A-Za-z0-9_$]/.test(character)) {
+    // The slash that follows an increment or a decrement divides: the
+    // operator is postfix, so it is the value that the slash divides.
+    if (character === '+' || character === '-') {
+      let before = cursor - 1
+
+      while (before >= 0 && /\s/.test(text[before])) {
+        before -= 1
+      }
+
+      if (text[before] === character) {
+        return false
+      }
+    }
+
     return CHARACTERS_BEFORE_A_REGEX.has(character)
   }
 
