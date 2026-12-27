@@ -327,6 +327,25 @@ describe('the runtime channel of the development servers', () => {
     ).toBe(true)
   })
 
+  it('reads the write that lives inside the interpolation of a template as a write', () => {
+    // The interpolation of a template is code, so a write that lives
+    // inside it is a write: the one scan of the source has to say the
+    // same about the text of a template and about its interpolation.
+    expect(
+      writesTheBackendPublication(
+        "const doc = `${writeFileSync(join(root, 'backend.json'), '{}')}`",
+      ),
+    ).toBe(true)
+
+    // And the text of a template is not code: a write that only appears
+    // in it is not a write.
+    expect(
+      writesTheBackendPublication(
+        "const doc = `writeFileSync(join(root, 'backend.json'), '{}')`",
+      ),
+    ).toBe(false)
+  })
+
   it('scans the sources of every extension that the package ships', () => {
     const directory = join(repoRoot, 'sources')
 
@@ -466,7 +485,8 @@ interface Literal {
 }
 
 /**
- * The literals of an expression, and the code around them.
+ * The scan of a source: its literals, its code and its parts that are
+ * not code.
  *
  * The scan reads the literals of a text and leaves the code that carries
  * them, so a mention of the constant of the name that lives inside a
@@ -481,10 +501,20 @@ interface Literal {
  * and the literals that it carries compose the name of the file with the
  * text that surrounds them, because the template writes them together at
  * run time.
+ *
+ * The scan returns the parts that are not code, so one scan says what is
+ * code and what is not: the text of a template is not code, and its
+ * interpolation is. A second scan of the same source could disagree with
+ * this one, and the guard would read a write that it does not see.
  */
-function scanLiterals(text: string): { literals: Literal[]; code: string } {
+function scanSource(text: string): {
+  literals: Literal[]
+  code: string
+  nonCode: Array<[number, number]>
+} {
   const code = text.split('')
   const literals: Literal[] = []
+  const nonCode: Array<[number, number]> = []
   let index = 0
   let joined = false
 
@@ -501,9 +531,8 @@ function scanLiterals(text: string): { literals: Literal[]; code: string } {
         continue
       }
 
-      for (let position = index; position < end; position += 1) {
-        code[position] = ' '
-      }
+      eraseRange(code, index, end)
+      nonCode.push([index, end])
 
       index = end
       continue
@@ -562,16 +591,21 @@ function scanLiterals(text: string): { literals: Literal[]; code: string } {
           // is not code
           value += text.slice(erased, cursor)
           eraseRange(code, erased, cursor)
+          nonCode.push([erased, cursor])
           pushPiece({ value, joined: first ? firstJoined : true })
           value = ''
 
           // the interpolation is code: the constant that it carries is a
           // mention of the constant
           const inner = text.slice(cursor + 2, close)
-          const scan = scanLiterals(inner)
+          const scan = scanSource(inner)
 
           for (let position = 0; position < scan.code.length; position += 1) {
             code[cursor + 2 + position] = scan.code[position]
+          }
+
+          for (const [from, to] of scan.nonCode) {
+            nonCode.push([from + cursor + 2, to + cursor + 2])
           }
 
           // the literals of the interpolation compose the name of the file
@@ -598,10 +632,13 @@ function scanLiterals(text: string): { literals: Literal[]; code: string } {
       if (quote === '`') {
         value += text.slice(erased, cursor)
         eraseRange(code, erased, cursor)
+        nonCode.push([erased, cursor])
       } else {
         for (let position = start; position < cursor; position += 1) {
           code[position] = ' '
         }
+
+        nonCode.push([index, Math.min(cursor + 1, text.length)])
       }
 
       pushPiece({ value, joined: first ? firstJoined : true })
@@ -620,7 +657,7 @@ function scanLiterals(text: string): { literals: Literal[]; code: string } {
     index += 1
   }
 
-  return { literals, code: code.join('') }
+  return { literals, code: code.join(''), nonCode }
 }
 
 /**
@@ -870,7 +907,7 @@ function eraseRange(code: string[], from: number, to: number): void {
  * path of another file, and the payload of a write never names a file.
  */
 function namesThePublication(text: string): boolean {
-  const { literals, code } = scanLiterals(text)
+  const { literals, code } = scanSource(text)
 
   if (MENTION_OF_THE_CONSTANT.test(code)) {
     return true
@@ -983,13 +1020,14 @@ function sourcesThatWriteTheBackendPublication(): string[] {
  * a file, and the path is the argument that the call of write takes.
  */
 function writesTheBackendPublication(contents: string): boolean {
-  const bound = variablesBoundToThePublication(contents)
+  const scan = scanSource(contents)
+  const bound = variablesBoundToThePublication(contents, scan)
 
   for (const [call, pathArgument] of WRITE_CALLS) {
     let index = contents.indexOf(`${call}(`)
 
     while (index !== -1) {
-      if (!isInsideNonCode(contents, index)) {
+      if (!isInsideNonCode(scan, index)) {
         const argumentsOfTheCall = argumentsOfCall(contents, index + call.length)
         const path = argumentsOfTheCall[pathArgument]
 
@@ -1017,7 +1055,7 @@ function writesThePublication(path: string, bound: Set<string>): boolean {
     return true
   }
 
-  const { code } = scanLiterals(path)
+  const { code } = scanSource(path)
 
   for (const name of bound) {
     if (new RegExp(`\\b${name}\\b`).test(code)) {
@@ -1029,91 +1067,17 @@ function writesThePublication(path: string, bound: Set<string>): boolean {
 }
 
 /**
- * The parts of a source that are not code: the comments and the strings.
- *
- * The scan knows that a line of a comment or a string of documentation
- * that shows a call of write is not a call, so a write that only lives
- * in one of them does not make the source a writer.
- */
-function nonCodeRanges(contents: string): Array<[number, number]> {
-  const ranges: Array<[number, number]> = []
-  let index = 0
-
-  while (index < contents.length) {
-    const character = contents[index]
-
-    if (character === '/' && contents[index + 1] === '/') {
-      const end = contents.indexOf('\n', index)
-      const stop = end === -1 ? contents.length : end
-
-      ranges.push([index, stop])
-      index = stop
-      continue
-    }
-
-    if (character === '/' && contents[index + 1] === '*') {
-      const end = contents.indexOf('*/', index + 2)
-
-      // A block that does not close is not a comment: it is the star of a
-      // regular expression, or a source that is broken.
-      if (end === -1) {
-        index += 1
-        continue
-      }
-
-      const stop = end + 2
-
-      ranges.push([index, stop])
-      index = stop
-      continue
-    }
-
-    // A regular expression is a literal: the star that it carries is not
-    // the start of a comment.
-    if (character === '/' && opensARegexLiteral(contents, index)) {
-      const end = endOfTheRegexLiteral(contents, index)
-
-      if (end !== -1) {
-        index = end + 1
-        continue
-      }
-    }
-
-    if (character === "'" || character === '"' || character === '`') {
-      const quote = character
-      let cursor = index + 1
-
-      while (cursor < contents.length) {
-        if (contents[cursor] === '\\') {
-          cursor += 2
-          continue
-        }
-
-        if (contents[cursor] === quote) {
-          break
-        }
-
-        cursor += 1
-      }
-
-      ranges.push([index, Math.min(cursor + 1, contents.length)])
-      index = cursor + 1
-      continue
-    }
-
-    index += 1
-  }
-
-  return ranges
-}
-
-/**
  * Whether a position of a source falls inside a comment or a string.
+ *
+ * The parts that are not code come from the scan of the source, so the
+ * scan that reads the literals and the scan that reads the calls say the
+ * same about what is code.
  */
-function isInsideNonCode(contents: string, position: number): boolean {
-  return nonCodeRanges(contents).some(
-    ([start, end]) => position >= start && position < end,
-  )
+function isInsideNonCode(
+  scan: { nonCode: Array<[number, number]> },
+  position: number,
+): boolean {
+  return scan.nonCode.some(([start, end]) => position >= start && position < end)
 }
 
 /**
@@ -1122,12 +1086,15 @@ function isInsideNonCode(contents: string, position: number): boolean {
  * A variable bound to a path that names the publication carries it, so a
  * write that uses the variable writes the publication.
  */
-function variablesBoundToThePublication(contents: string): Set<string> {
+function variablesBoundToThePublication(
+  contents: string,
+  scan: { nonCode: Array<[number, number]> },
+): Set<string> {
   const bound = new Set<string>()
   const pattern = /(\w+)\s*=\s*([^;\n]*)/g
 
   for (const match of contents.matchAll(pattern)) {
-    if (!isInsideNonCode(contents, match.index) && namesThePublication(match[2])) {
+    if (!isInsideNonCode(scan, match.index) && namesThePublication(match[2])) {
       bound.add(match[1])
     }
   }
