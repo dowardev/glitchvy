@@ -224,6 +224,33 @@ describe('the runtime channel of the development servers', () => {
     ).toBe(false)
   })
 
+  it('reads the constant of the name that a comment and a template carry', () => {
+    // A comment that carries an apostrophe does not open a literal, so
+    // the code that follows it keeps its mention of the constant.
+    expect(
+      namesThePublication(
+        [
+          "// the backend's writer owns the file",
+          'const file = BACKEND_PUBLICATION_FILE',
+        ].join('\n'),
+      ),
+    ).toBe(true)
+
+    // The interpolation of a template is code, so the constant that it
+    // carries names the publication.
+    expect(
+      namesThePublication('const file = `${BACKEND_PUBLICATION_FILE}`'),
+    ).toBe(true)
+
+    // The path of a write that embeds the constant in a template writes
+    // the publication.
+    expect(
+      writesTheBackendPublication(
+        "writeFileSync(join(root, `${BACKEND_PUBLICATION_FILE}`), '{}')",
+      ),
+    ).toBe(true)
+  })
+
   it('counts every call that writes a file as a writer', () => {
     // A write of a library that the package does not use yet writes the
     // publication just the same: the guard cannot know the library.
@@ -397,6 +424,13 @@ interface Literal {
  * The scan reads the literals of a text and leaves the code that carries
  * them, so a mention of the constant of the name that lives inside a
  * string is not a mention of the constant.
+ *
+ * The scan knows the comments: a comment is not code, so an apostrophe
+ * that lives in a comment does not open a literal, and the text of a
+ * comment carries no mention of the constant.
+ *
+ * The scan knows the interpolations of a template: an interpolation is
+ * code, so the constant that it carries is a mention of the constant.
  */
 function scanLiterals(text: string): { literals: Literal[]; code: string } {
   const code = text.split('')
@@ -407,15 +441,30 @@ function scanLiterals(text: string): { literals: Literal[]; code: string } {
   while (index < text.length) {
     const character = text[index]
 
+    if (character === '/' && (text[index + 1] === '/' || text[index + 1] === '*')) {
+      const end = endOfTheComment(text, index)
+
+      for (let position = index; position < end; position += 1) {
+        code[position] = ' '
+      }
+
+      index = end
+      continue
+    }
+
     if (character === "'" || character === '"' || character === '`') {
       const quote = character
       const start = index + 1
       let cursor = index + 1
       let value = ''
+      let erased = start
 
       while (cursor < text.length) {
         if (text[cursor] === '\\') {
-          value += text[cursor + 1] ?? ''
+          if (quote !== '`') {
+            value += text[cursor + 1] ?? ''
+          }
+
           cursor += 2
           continue
         }
@@ -424,12 +473,42 @@ function scanLiterals(text: string): { literals: Literal[]; code: string } {
           break
         }
 
-        value += text[cursor]
+        if (quote === '`' && text[cursor] === '$' && text[cursor + 1] === '{') {
+          const close = closeOfTheInterpolation(text, cursor + 1)
+
+          // the text of the template that comes before the interpolation
+          // is not code
+          value += text.slice(erased, cursor)
+          eraseRange(code, erased, cursor)
+
+          // the interpolation is code: the constant that it carries is a
+          // mention of the constant
+          const inner = text.slice(cursor + 2, close)
+          const scan = scanLiterals(inner)
+
+          for (let position = 0; position < scan.code.length; position += 1) {
+            code[cursor + 2 + position] = scan.code[position]
+          }
+
+          erased = close + 1
+          cursor = close + 1
+          continue
+        }
+
+        if (quote !== '`') {
+          value += text[cursor]
+        }
+
         cursor += 1
       }
 
-      for (let position = start; position < cursor; position += 1) {
-        code[position] = ' '
+      if (quote === '`') {
+        value += text.slice(erased, cursor)
+        eraseRange(code, erased, cursor)
+      } else {
+        for (let position = start; position < cursor; position += 1) {
+          code[position] = ' '
+        }
       }
 
       literals.push({ value, joined })
@@ -448,6 +527,67 @@ function scanLiterals(text: string): { literals: Literal[]; code: string } {
   }
 
   return { literals, code: code.join('') }
+}
+
+/**
+ * The end of a comment, from the slash that opens it.
+ *
+ * A line of a comment ends with its line, and a block of a comment ends
+ * with the star that closes it.
+ */
+function endOfTheComment(text: string, open: number): number {
+  if (text[open + 1] === '/') {
+    const end = text.indexOf('\n', open)
+
+    return end === -1 ? text.length : end
+  }
+
+  const end = text.indexOf('*/', open + 2)
+
+  return end === -1 ? text.length : end + 2
+}
+
+/**
+ * The brace that closes an interpolation, from the one that opens it.
+ *
+ * The braces that a nested expression carries are counted, and a literal
+ * that lives inside the interpolation does not close it.
+ */
+function closeOfTheInterpolation(text: string, open: number): number {
+  let depth = 0
+  let cursor = open
+
+  while (cursor < text.length) {
+    const character = text[cursor]
+
+    if (character === "'" || character === '"' || character === '`') {
+      cursor = endOfTheLiteral(text, cursor)
+      continue
+    }
+
+    if (character === '{') {
+      depth += 1
+    } else if (character === '}') {
+      depth -= 1
+
+      if (depth === 0) {
+        return cursor
+      }
+    }
+
+    cursor += 1
+  }
+
+  return text.length
+}
+
+/**
+ * The blanking of a range of the code.
+ */
+function eraseRange(code: string[], from: number, to: number): void {
+  for (let position = from; position < to; position += 1) {
+    code[position] = ' '
+  }
 }
 
 /**
