@@ -3,6 +3,7 @@
 
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import {
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   readdirSync,
@@ -11,7 +12,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join, relative, resolve } from 'node:path'
+import { basename, dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import {
@@ -190,6 +191,84 @@ describe('the runtime channel of the development servers', () => {
     ).toBe(false)
   })
 
+  it('counts every call that writes a file as a writer', () => {
+    // A write of a library that the package does not use yet writes the
+    // publication just the same: the guard cannot know the library.
+    expect(
+      writesTheBackendPublication(
+        `outputFileSync(join(root, BACKEND_PUBLICATION_FILE), '{}')`,
+      ),
+    ).toBe(true)
+
+    expect(
+      writesTheBackendPublication(
+        `writeJsonSync(join(root, 'backend.json'), '{}')`,
+      ),
+    ).toBe(true)
+  })
+
+  it('counts a path that is assembled at runtime as a writer', () => {
+    // The name of the file can be built in pieces: a path that carries
+    // the parts of the name names the publication.
+    expect(
+      writesTheBackendPublication(
+        [
+          "const name = 'backend' + '.json'",
+          "writeFileSync(join(root, name), '{}')",
+        ].join('\n'),
+      ),
+    ).toBe(true)
+  })
+
+  it('scans the sources of every extension that the package ships', () => {
+    const directory = join(repoRoot, 'sources')
+
+    mkdirSync(directory, { recursive: true })
+    writeFileSync(join(directory, 'writer.mjs'), '')
+    writeFileSync(join(directory, 'writer.ts'), '')
+    writeFileSync(join(directory, 'notes.md'), '')
+
+    const found = productionSources(directory).map((file) => basename(file))
+
+    expect(found).toContain('writer.mjs')
+    expect(found).toContain('writer.ts')
+    expect(found).not.toContain('notes.md')
+  })
+
+  it('reads the captures from the package of the writer of the backend', () => {
+    expect(captureDirectory('live')).toBe(
+      resolve(
+        dirname(fileURLToPath(import.meta.url)),
+        '../../back/tests/fixtures/runtime-channel/live',
+      ),
+    )
+  })
+
+  it('reads the captures from the directory that the contract names', () => {
+    const directory = mkdtempSync(join(tmpdir(), 'glitchvy-captures-'))
+
+    mkdirSync(join(directory, 'live'), { recursive: true })
+    process.env.GLITCHVY_RUNTIME_CAPTURES = directory
+
+    try {
+      expect(captureDirectory('live')).toBe(join(directory, 'live'))
+    } finally {
+      delete process.env.GLITCHVY_RUNTIME_CAPTURES
+    }
+  })
+
+  it('fails with a message that names the contract when a capture is missing', () => {
+    const directory = mkdtempSync(join(tmpdir(), 'glitchvy-captures-'))
+
+    process.env.GLITCHVY_RUNTIME_CAPTURES = directory
+
+    try {
+      expect(() => captureDirectory('live')).toThrow(/GLITCHVY_RUNTIME_CAPTURES/)
+    } finally {
+      delete process.env.GLITCHVY_RUNTIME_CAPTURES
+    }
+  })
+
   it('publishes the port that the dev server really took', () => {
     publishFrontendPublication({ repoRoot, port: 8105, host: 'localhost' })
 
@@ -245,6 +324,10 @@ const MENTION_OF_THE_PUBLICATION = new RegExp(
 
 /**
  * The calls of node that write a file.
+ *
+ * The list covers the calls of node and the ones of the libraries that
+ * write files the same way: the guard cannot know which library a source
+ * uses, so it knows the names that write.
  */
 const WRITE_CALLS = [
   'writeFileSync',
@@ -254,7 +337,37 @@ const WRITE_CALLS = [
   'createWriteStream',
   'renameSync',
   'copyFileSync',
+  'outputFileSync',
+  'outputFile',
+  'writeJsonSync',
+  'writeJson',
+  'truncateSync',
 ]
+
+/**
+ * The parts of the name of the publication of the backend.
+ *
+ * The name of the file can be assembled at run time, so a path that
+ * carries the parts of the name names the publication even when the name
+ * never appears whole.
+ */
+const PARTS_OF_THE_NAME = BACKEND_PUBLICATION_FILE.split('.')
+
+/**
+ * Whether a text names the publication of the backend.
+ *
+ * A text names it when it carries the constant of its name or the name of
+ * the file, and also when it carries the parts of the name.
+ */
+function namesThePublication(text: string): boolean {
+  if (MENTION_OF_THE_PUBLICATION.test(text)) {
+    return true
+  }
+
+  return PARTS_OF_THE_NAME.every((part) =>
+    new RegExp(`\\b${part}\\b`).test(text),
+  )
+}
 
 /**
  * The sources of the frontend that name the publication of the backend.
@@ -304,12 +417,12 @@ function sourcesThatWriteTheBackendPublication(): string[] {
  * Whether a source writes the publication of the backend.
  *
  * A source writes the file when a write of it names the publication:
- * the constant of its name, the path of the file by hand, or a variable
- * that carries one of them. A source that only mentions the constant in
- * a comment, in a re-export or in a documentation string writes nothing,
- * so it is not a writer. The same goes for a write that only appears in
- * a comment or in a string: a line of a comment that shows the call is
- * not a call.
+ * the constant of its name, the path of the file by hand, a path that is
+ * assembled at run time, or a variable that carries one of them. A source
+ * that only mentions the constant in a comment, in a re-export or in a
+ * documentation string writes nothing, so it is not a writer. The same
+ * goes for a write that only appears in a comment or in a string: a line
+ * of a comment that shows the call is not a call.
  */
 function writesTheBackendPublication(contents: string): boolean {
   const bound = variablesBoundToThePublication(contents)
@@ -322,7 +435,7 @@ function writesTheBackendPublication(contents: string): boolean {
 
       if (
         !isInsideNonCode(contents, index) &&
-        MENTION_OF_THE_PUBLICATION.test(argumentsOfTheCall)
+        namesThePublication(argumentsOfTheCall)
       ) {
         return true
       }
@@ -414,16 +527,18 @@ function isInsideNonCode(contents: string, position: number): boolean {
 
 /**
  * The variables that a source binds to the publication of the backend.
+ *
+ * A variable bound to a path that names the publication carries it, so a
+ * write that uses the variable writes the publication.
  */
 function variablesBoundToThePublication(contents: string): Set<string> {
   const bound = new Set<string>()
-  const pattern = new RegExp(
-    `(\\w+)\\s*=\\s*[^;\\n]*?(?:BACKEND_PUBLICATION_FILE|\\b${BACKEND_PUBLICATION_FILE.replace(/\./g, '\\.')}\\b)`,
-    'g',
-  )
+  const pattern = /(\w+)\s*=\s*([^;\n]*)/g
 
   for (const match of contents.matchAll(pattern)) {
-    bound.add(match[1])
+    if (namesThePublication(match[2])) {
+      bound.add(match[1])
+    }
   }
 
   return bound
@@ -462,6 +577,10 @@ function argumentsOfCall(contents: string, open: number): string {
  * (dist), the coverage of the tests (coverage) and the tests of the
  * package (tests).
  *
+ * The extensions are the ones that the package can hold: the typescript
+ * of the SPA and of its configuration, the modules of node and the
+ * components of the framework.
+ *
  * @param directory the directory to walk; the first call passes the root
  * of the package.
  */
@@ -482,7 +601,7 @@ function productionSources(directory: string): string[] {
       continue
     }
 
-    if (/\.(ts|vue|js)$/.test(entry)) {
+    if (/\.(ts|tsx|mts|cts|vue|js|jsx|mjs|cjs)$/.test(entry)) {
       files.push(path)
     }
   }
