@@ -17,6 +17,7 @@ PREVIOUS_TAG_SCRIPT="$REPO_ROOT/scripts/ci/previous-tag.sh"
 SETUP_SCRIPT="$REPO_ROOT/setup.sh"
 DEPLOY_SCRIPT="$REPO_ROOT/scripts/deploy/deploy.sh"
 DEV_STOP_SCRIPT="$REPO_ROOT/scripts/dev-stop.sh"
+TOOLING_TESTS_SCRIPT="$REPO_ROOT/scripts/deploy/tests/run-tests.sh"
 
 PASSED=0
 FAILED=0
@@ -95,7 +96,8 @@ extract_function() {
     # parentheses, the name with a space before them, the keyword
     # "function", and the name without parentheses. They all come from the
     # grammar of the header, which the extraction and the check of
-    # isolation share.
+    # isolation share. The patterns are computed once, here, and the two
+    # uses below read them.
     own_pattern="$(printf "$HEADER_GRAMMAR" "$name")"
     any_pattern="$ANY_FUNCTION_HEADER"
 
@@ -179,14 +181,6 @@ extract_function() {
         }
         END { printf "%s", body }
     ' "$script" > "$chunk"
-
-    # The header of a function comes in several shapes: the name with the
-    # parentheses, the name with a space before them, the keyword
-    # "function", and the name without parentheses. They all come from the
-    # grammar of the header, which the extraction and this check share.
-    local own_pattern any_pattern
-    own_pattern="$(printf "$HEADER_GRAMMAR" "$name")"
-    any_pattern="$ANY_FUNCTION_HEADER"
 
     if ! grep -qE "$own_pattern" "$chunk"; then
         echo "  [FAIL] the loader extracts '$name' in isolation" "not found in $script"
@@ -1085,6 +1079,80 @@ section "scripts/dev-stop.sh — the matcher of the development servers"
 
 stop_dir="$(mktemp -d)"
 
+load_function "$DEV_STOP_SCRIPT" "dev_interpreter_branch dev_server_matches_argv" "$stop_dir/matches.sh"
+load_function "$DEV_STOP_SCRIPT" "stop_exit_code" "$stop_dir/exit_code.sh"
+
+matches_dev_server() {
+    # shellcheck disable=SC1090
+    . "$stop_dir/matches.sh"
+    dev_server_matches_argv "$@"
+}
+
+assert_matches() {
+    local label="$1"; shift
+    if matches_dev_server "$@"; then
+        pass "$label"
+    else
+        fail "$label" "the arguments were not recognized as a development server"
+    fi
+}
+
+assert_not_matches() {
+    local label="$1"; shift
+    if matches_dev_server "$@"; then
+        fail "$label" "the arguments were recognized as a development server"
+    else
+        pass "$label"
+    fi
+}
+
+assert_matches "recognizes the backend server" php artisan serve
+assert_matches "recognizes the backend server with a path and a port" php "$REPO_ROOT/back/artisan" serve --port=9000
+assert_matches "recognizes the backend server with the mode of the environment" php artisan --env=production serve
+assert_matches "recognizes the backend server with the mode as a separate option" php artisan --env production serve
+assert_matches "recognizes the frontend server" node "$REPO_ROOT/front/node_modules/vite/bin/vite.js"
+assert_matches "recognizes the frontend server through the bin of the package" node "$REPO_ROOT/front/node_modules/.bin/vite"
+
+assert_not_matches "ignores a queue worker" php artisan queue:work
+assert_not_matches "ignores the console without a command" php artisan
+assert_not_matches "ignores a build of the frontend" node "$REPO_ROOT/front/node_modules/vite/bin/vite.js" build
+assert_not_matches "ignores a build of the frontend with a mode" node "$REPO_ROOT/front/node_modules/vite/bin/vite.js" build --mode production
+assert_matches "recognizes the frontend server whose mode is named build" node "$REPO_ROOT/front/node_modules/vite/bin/vite.js" --mode build
+assert_matches "recognizes the frontend server whose mode is a separate option" node "$REPO_ROOT/front/node_modules/vite/bin/vite.js" --mode production
+assert_matches "recognizes the frontend server with the mode of the package" node "$REPO_ROOT/front/node_modules/vite/bin/vite.js" --config vite.config.ts
+assert_not_matches "ignores a process that only mentions the backend server" grep -rn "artisan serve" .
+assert_not_matches "ignores a grep that mentions the backend server" grep -rn artisan serve .
+assert_not_matches "ignores a grep that mentions the interpreter too" grep -rn php artisan serve .
+assert_not_matches "ignores a git that mentions the backend server" git grep artisan serve
+assert_not_matches "ignores a ripgrep that mentions the backend server" rg artisan serve
+assert_not_matches "ignores a process that only mentions the frontend server" grep -rn "vite/bin/vite.js" .
+assert_not_matches "ignores a grep that mentions the frontend server" grep -rn vite/bin/vite.js .
+assert_not_matches "ignores a grep that mentions the interpreter too" grep -rn node vite/bin/vite.js .
+assert_not_matches "ignores the shell that runs the server" bash -c "php artisan serve"
+
+# The interpreter of the side runs the entrypoint: the name of node is also
+# `nodejs` in the distributions that ship that name.
+assert_matches "recognizes the frontend server started by the nodejs alias" nodejs "$REPO_ROOT/front/node_modules/vite/bin/vite.js"
+assert_matches "recognizes the frontend server started by a versioned node" node20 "$REPO_ROOT/front/node_modules/vite/bin/vite.js"
+
+# The interpreter decides the branch, so a cross pair is not a server.
+assert_not_matches "ignores the artisan entrypoint run by node" node artisan serve
+assert_not_matches "ignores the vite entrypoint run by php" php "$REPO_ROOT/front/node_modules/vite/bin/vite.js"
+
+status="$( . "$stop_dir/exit_code.sh"; stop_exit_code 0 0 )"
+if [ "$status" = "0" ]; then
+    pass "reports success when every server was stopped"
+else
+    fail "reports success when every server was stopped" "got '$status'"
+fi
+
+status="$( . "$stop_dir/exit_code.sh"; stop_exit_code 1 1 )"
+if [ "$status" = "1" ]; then
+    pass "reports a failure when a server could not be signaled"
+else
+    fail "reports a failure when a server could not be signaled" "got '$status'"
+fi
+
 # The scan does not read the executable of every process: the interpreter
 # of the arguments already decides the branch, and a fork per process of
 # the machine is what made the stop script slow.
@@ -1219,79 +1287,17 @@ else
     fail "the loader finds the function of every header shape" "a requested function is missing"
 fi
 
-load_function "$DEV_STOP_SCRIPT" "dev_interpreter_branch dev_server_matches_argv" "$stop_dir/matches.sh"
-load_function "$DEV_STOP_SCRIPT" "stop_exit_code" "$stop_dir/exit_code.sh"
-
-matches_dev_server() {
-    # shellcheck disable=SC1090
-    . "$stop_dir/matches.sh"
-    dev_server_matches_argv "$@"
-}
-
-assert_matches() {
-    local label="$1"; shift
-    if matches_dev_server "$@"; then
-        pass "$label"
-    else
-        fail "$label" "the arguments were not recognized as a development server"
-    fi
-}
-
-assert_not_matches() {
-    local label="$1"; shift
-    if matches_dev_server "$@"; then
-        fail "$label" "the arguments were recognized as a development server"
-    else
-        pass "$label"
-    fi
-}
-
-assert_matches "recognizes the backend server" php artisan serve
-assert_matches "recognizes the backend server with a path and a port" php "$REPO_ROOT/back/artisan" serve --port=9000
-assert_matches "recognizes the backend server with the mode of the environment" php artisan --env=production serve
-assert_matches "recognizes the backend server with the mode as a separate option" php artisan --env production serve
-assert_matches "recognizes the frontend server" node "$REPO_ROOT/front/node_modules/vite/bin/vite.js"
-assert_matches "recognizes the frontend server through the bin of the package" node "$REPO_ROOT/front/node_modules/.bin/vite"
-
-assert_not_matches "ignores a queue worker" php artisan queue:work
-assert_not_matches "ignores the console without a command" php artisan
-assert_not_matches "ignores a build of the frontend" node "$REPO_ROOT/front/node_modules/vite/bin/vite.js" build
-assert_not_matches "ignores a build of the frontend with a mode" node "$REPO_ROOT/front/node_modules/vite/bin/vite.js" build --mode production
-assert_matches "recognizes the frontend server whose mode is named build" node "$REPO_ROOT/front/node_modules/vite/bin/vite.js" --mode build
-assert_matches "recognizes the frontend server whose mode is a separate option" node "$REPO_ROOT/front/node_modules/vite/bin/vite.js" --mode production
-assert_matches "recognizes the frontend server with the mode of the package" node "$REPO_ROOT/front/node_modules/vite/bin/vite.js" --config vite.config.ts
-assert_not_matches "ignores a process that only mentions the backend server" grep -rn "artisan serve" .
-assert_not_matches "ignores a grep that mentions the backend server" grep -rn artisan serve .
-assert_not_matches "ignores a grep that mentions the interpreter too" grep -rn php artisan serve .
-assert_not_matches "ignores a git that mentions the backend server" git grep artisan serve
-assert_not_matches "ignores a ripgrep that mentions the backend server" rg artisan serve
-assert_not_matches "ignores a process that only mentions the frontend server" grep -rn "vite/bin/vite.js" .
-assert_not_matches "ignores a grep that mentions the frontend server" grep -rn vite/bin/vite.js .
-assert_not_matches "ignores a grep that mentions the interpreter too" grep -rn node vite/bin/vite.js .
-assert_not_matches "ignores the shell that runs the server" bash -c "php artisan serve"
-
-# The interpreter of the side runs the entrypoint: the name of node is also
-# `nodejs` in the distributions that ship that name.
-assert_matches "recognizes the frontend server started by the nodejs alias" nodejs "$REPO_ROOT/front/node_modules/vite/bin/vite.js"
-assert_matches "recognizes the frontend server started by a versioned node" node20 "$REPO_ROOT/front/node_modules/vite/bin/vite.js"
-
-# The interpreter decides the branch, so a cross pair is not a server.
-assert_not_matches "ignores the artisan entrypoint run by node" node artisan serve
-assert_not_matches "ignores the vite entrypoint run by php" php "$REPO_ROOT/front/node_modules/vite/bin/vite.js"
-
-status="$( . "$stop_dir/exit_code.sh"; stop_exit_code 0 0 )"
-if [ "$status" = "0" ]; then
-    pass "reports success when every server was stopped"
+# The patterns of the header are computed once: the extraction and the
+# check of isolation read the same ones, so a change of the grammar is
+# made in one place and the two uses cannot drift apart.
+pattern_count="$(grep -cE '^[[:space:]]*own_pattern=' "$TOOLING_TESTS_SCRIPT" || true)"
+if [ "$pattern_count" = "1" ]; then
+    pass "the loader computes the patterns of the header once"
 else
-    fail "reports success when every server was stopped" "got '$status'"
+    fail "the loader computes the patterns of the header once" "it computes them $pattern_count times"
 fi
 
-status="$( . "$stop_dir/exit_code.sh"; stop_exit_code 1 1 )"
-if [ "$status" = "1" ]; then
-    pass "reports a failure when a server could not be signaled"
-else
-    fail "reports a failure when a server could not be signaled" "got '$status'"
-fi
+rm -rf "$loader_dir"
 
 rm -rf "$stop_dir"
 
