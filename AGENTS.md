@@ -76,6 +76,7 @@ The rules that come with them:
 | The dev server (port, `strictPort`, proxy) | `front/vite.config.ts` |
 | The ports as the shell reads them | `front/scripts/dev-ports.ts` (JSON on stdout) |
 | The stop script | `scripts/dev-stop.sh` |
+| The captures of the runtime channel | `back/tests/fixtures/runtime-channel/` (read by the SPA through `front/tests/runtimeCaptures.ts`) |
 
 `back/bootstrap/app.php` publishes the resolved values (`SERVER_PORT` and
 `FRONTEND_URL`) **before** Laravel loads the env files, so the framework
@@ -106,6 +107,12 @@ The tests of the SPA never write the publication of the API: they read the
 captures of the writer of the API (`back/tests/fixtures/runtime-channel/`),
 and a test of the API pins the shape of those captures against that writer,
 so the protocol of the file keeps a single implementation.
+
+The contract of the captures is explicit: they live in the package of the
+writer, and the variable `GLITCHVY_RUNTIME_CAPTURES` names another
+directory when the package of the SPA is tested alone. A capture that is
+not there fails with a message that names the contract, instead of a
+missing file that says nothing about it.
 
 ### The commands
 
