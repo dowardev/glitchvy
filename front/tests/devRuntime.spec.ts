@@ -163,6 +163,31 @@ describe('the runtime channel of the development servers', () => {
         `writeFileSync(join(root, FRONTEND_PUBLICATION_FILE), '{}')`,
       ),
     ).toBe(false)
+
+    // A write that only appears in a line of a comment is not a write.
+    expect(
+      writesTheBackendPublication(
+        [
+          "// the frontend must not call writeFileSync('backend.json')",
+          "writeFileSync(join(root, 'other.json'), '{}')",
+        ].join('\n'),
+      ),
+    ).toBe(false)
+
+    // A write that only appears in a block of a comment is not a write.
+    expect(
+      writesTheBackendPublication(
+        "/* writeFileSync('backend.json') */",
+      ),
+    ).toBe(false)
+
+    // A write that only appears in a string of documentation is not a
+    // write.
+    expect(
+      writesTheBackendPublication(
+        `const doc = "the call writeFileSync('backend.json') is not ours"`,
+      ),
+    ).toBe(false)
   })
 
   it('publishes the port that the dev server really took', () => {
@@ -282,7 +307,9 @@ function sourcesThatWriteTheBackendPublication(): string[] {
  * the constant of its name, the path of the file by hand, or a variable
  * that carries one of them. A source that only mentions the constant in
  * a comment, in a re-export or in a documentation string writes nothing,
- * so it is not a writer.
+ * so it is not a writer. The same goes for a write that only appears in
+ * a comment or in a string: a line of a comment that shows the call is
+ * not a call.
  */
 function writesTheBackendPublication(contents: string): boolean {
   const bound = variablesBoundToThePublication(contents)
@@ -293,12 +320,18 @@ function writesTheBackendPublication(contents: string): boolean {
     while (index !== -1) {
       const argumentsOfTheCall = argumentsOfCall(contents, index + call.length)
 
-      if (MENTION_OF_THE_PUBLICATION.test(argumentsOfTheCall)) {
+      if (
+        !isInsideNonCode(contents, index) &&
+        MENTION_OF_THE_PUBLICATION.test(argumentsOfTheCall)
+      ) {
         return true
       }
 
       for (const name of bound) {
-        if (new RegExp(`\\b${name}\\b`).test(argumentsOfTheCall)) {
+        if (
+          !isInsideNonCode(contents, index) &&
+          new RegExp(`\\b${name}\\b`).test(argumentsOfTheCall)
+        ) {
           return true
         }
       }
@@ -308,6 +341,75 @@ function writesTheBackendPublication(contents: string): boolean {
   }
 
   return false
+}
+
+/**
+ * The parts of a source that are not code: the comments and the strings.
+ *
+ * The scan knows that a line of a comment or a string of documentation
+ * that shows a call of write is not a call, so a write that only lives
+ * in one of them does not make the source a writer.
+ */
+function nonCodeRanges(contents: string): Array<[number, number]> {
+  const ranges: Array<[number, number]> = []
+  let index = 0
+
+  while (index < contents.length) {
+    const character = contents[index]
+
+    if (character === '/' && contents[index + 1] === '/') {
+      const end = contents.indexOf('\n', index)
+      const stop = end === -1 ? contents.length : end
+
+      ranges.push([index, stop])
+      index = stop
+      continue
+    }
+
+    if (character === '/' && contents[index + 1] === '*') {
+      const end = contents.indexOf('*/', index + 2)
+      const stop = end === -1 ? contents.length : end + 2
+
+      ranges.push([index, stop])
+      index = stop
+      continue
+    }
+
+    if (character === "'" || character === '"' || character === '`') {
+      const quote = character
+      let cursor = index + 1
+
+      while (cursor < contents.length) {
+        if (contents[cursor] === '\\') {
+          cursor += 2
+          continue
+        }
+
+        if (contents[cursor] === quote) {
+          break
+        }
+
+        cursor += 1
+      }
+
+      ranges.push([index, Math.min(cursor + 1, contents.length)])
+      index = cursor + 1
+      continue
+    }
+
+    index += 1
+  }
+
+  return ranges
+}
+
+/**
+ * Whether a position of a source falls inside a comment or a string.
+ */
+function isInsideNonCode(contents: string, position: number): boolean {
+  return nonCodeRanges(contents).some(
+    ([start, end]) => position >= start && position < end,
+  )
 }
 
 /**
