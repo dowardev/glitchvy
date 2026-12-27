@@ -353,6 +353,39 @@ describe('the runtime channel of the development servers', () => {
     ).toBe(true)
   })
 
+  it('does not compose the name of the file out of a unary plus', () => {
+    // A unary plus turns its operand into a number, so the path that the
+    // template writes at run time is the name of another file, and the
+    // pieces of the template do not compose the name of the backend
+    // publication.
+    expect(
+      writesTheBackendPublication(
+        "writeFileSync(`back${+'end'}.json`, '{}')",
+      ),
+    ).toBe(false)
+  })
+
+  it('composes the name of the file out of a concatenation of literals', () => {
+    // A binary plus joins two literals, and the value that it carries is
+    // known, so the pieces of the template compose the name of the file.
+    expect(
+      writesTheBackendPublication(
+        "writeFileSync(`back${'end' + ''}.json`, '{}')",
+      ),
+    ).toBe(true)
+  })
+
+  it('decides the value of an interpolation from its own source', () => {
+    // The source of the interpolation decides the value, and not the
+    // code that the caller happens to have blanked: a literal is a
+    // known value, a concatenation of literals is a known value, and a
+    // name that the source does not carry is not.
+    expect(isKnownAtRunTime("'end'")).toBe(true)
+    expect(isKnownAtRunTime("'end' + ''")).toBe(true)
+    expect(isKnownAtRunTime('suffix')).toBe(false)
+    expect(isKnownAtRunTime("+'end'")).toBe(false)
+  })
+
   it('reads the write that lives inside the interpolation of a template as a write', () => {
     // The interpolation of a template is code, so a write that lives
     // inside it is a write: the one scan of the source has to say the
@@ -647,7 +680,7 @@ function scanSource(text: string): {
           // the value of the interpolation is known when it only carries
           // literals: the pieces that it separates compose the name of
           // the file only when the value that it carries is known
-          const known = isKnownAtRunTime(scan.code)
+          const known = isKnownAtRunTime(inner)
 
           // the literals of the interpolation compose the name of the file
           // with the text of the template that surrounds them
@@ -710,16 +743,62 @@ function scanSource(text: string): {
 /**
  * Whether the value of an interpolation is known at run time.
  *
- * An interpolation that only carries literals has a known value: its
- * literals compose it. An interpolation that carries code has an unknown
- * value, so the pieces of the template that it separates do not compose
- * the name of the file: the name that the template writes at run time is
- * the name of another file.
+ * The source of the interpolation decides, and not the code that the
+ * caller happens to have blanked: the value is known when the source is
+ * a concatenation of literals, because then the value that the
+ * interpolation carries at run time is the text of those literals.
+ *
+ * An interpolation that carries code has an unknown value, so the pieces
+ * of the template that it separates do not compose the name of the file:
+ * the name that the template writes at run time is the name of another
+ * file. A unary plus carries an unknown value too: it turns its operand
+ * into a number, so the text that the template writes is not the text of
+ * a literal.
  */
-function isKnownAtRunTime(code: string): boolean {
-  const rest = code.replace(/[\s'"`]/g, '')
+function isKnownAtRunTime(source: string): boolean {
+  const scan = scanSource(source)
 
-  return rest === '' || /^\++$/.test(rest)
+  // the only code that a known value carries is the operator of the
+  // concatenation: the quotes that the scan leaves in the code are the
+  // delimiters of the literals, not code
+  for (const character of scan.code) {
+    if (!/[\s+'"`]/.test(character)) {
+      return false
+    }
+  }
+
+  // a plus that has no operand on its left is unary
+  for (let position = 0; position < scan.code.length; position += 1) {
+    if (
+      scan.code[position] === '+' &&
+      !hasAnOperandOnItsLeft(source, position)
+    ) {
+      return false
+    }
+  }
+
+  return true
+}
+
+/**
+ * Whether the code that a position has carries an operand on its left.
+ *
+ * The operand of a binary plus is the literal that precedes it or the
+ * name that precedes it. A plus that has no operand on its left is a
+ * unary plus, and a unary plus does not join two literals.
+ */
+function hasAnOperandOnItsLeft(source: string, position: number): boolean {
+  for (let index = position - 1; index >= 0; index -= 1) {
+    const character = source[index]
+
+    if (/\s/.test(character)) {
+      continue
+    }
+
+    return /[A-Za-z0-9_$'"`)\]}]/.test(character)
+  }
+
+  return false
 }
 
 /**
