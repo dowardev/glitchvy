@@ -251,6 +251,29 @@ describe('the runtime channel of the development servers', () => {
     ).toBe(true)
   })
 
+  it('does not read the star of a regular expression as the start of a comment', () => {
+    // The star of a regular expression is not the start of a comment, so
+    // the code that follows it keeps its mention of the constant.
+    expect(
+      namesThePublication(
+        [
+          'const matcher = /[/*]/',
+          'const file = BACKEND_PUBLICATION_FILE',
+        ].join('\n'),
+      ),
+    ).toBe(true)
+
+    // A block of a comment that closes hides the code that follows it.
+    expect(
+      namesThePublication(
+        [
+          '/* the writer of the backend owns the file */',
+          'const file = BACKEND_PUBLICATION_FILE',
+        ].join('\n'),
+      ),
+    ).toBe(true)
+  })
+
   it('counts every call that writes a file as a writer', () => {
     // A write of a library that the package does not use yet writes the
     // publication just the same: the guard cannot know the library.
@@ -444,12 +467,30 @@ function scanLiterals(text: string): { literals: Literal[]; code: string } {
     if (character === '/' && (text[index + 1] === '/' || text[index + 1] === '*')) {
       const end = endOfTheComment(text, index)
 
+      // A block that does not close is not a comment: it is the star of a
+      // regular expression, or a source that is broken.
+      if (end === -1) {
+        index += 1
+        continue
+      }
+
       for (let position = index; position < end; position += 1) {
         code[position] = ' '
       }
 
       index = end
       continue
+    }
+
+    // A regular expression is a literal: the star that it carries is not
+    // the start of a comment.
+    if (character === '/' && opensARegexLiteral(text, index)) {
+      const end = endOfTheRegexLiteral(text, index)
+
+      if (end !== -1) {
+        index = end + 1
+        continue
+      }
     }
 
     if (character === "'" || character === '"' || character === '`') {
@@ -534,6 +575,9 @@ function scanLiterals(text: string): { literals: Literal[]; code: string } {
  *
  * A line of a comment ends with its line, and a block of a comment ends
  * with the star that closes it.
+ *
+ * A block that does not close is not a comment: the scan answers -1, and
+ * the caller reads the slash as the star of a regular expression.
  */
 function endOfTheComment(text: string, open: number): number {
   if (text[open + 1] === '/') {
@@ -544,7 +588,159 @@ function endOfTheComment(text: string, open: number): number {
 
   const end = text.indexOf('*/', open + 2)
 
-  return end === -1 ? text.length : end + 2
+  return end === -1 ? -1 : end + 2
+}
+
+/**
+ * The words that can precede a regular expression.
+ */
+const KEYWORDS_BEFORE_A_REGEX = new Set([
+  'await',
+  'case',
+  'delete',
+  'do',
+  'else',
+  'in',
+  'instanceof',
+  'new',
+  'of',
+  'return',
+  'throw',
+  'typeof',
+  'void',
+  'yield',
+])
+
+/**
+ * The characters that can precede a regular expression.
+ *
+ * A slash that follows one of them opens a literal of a regular
+ * expression, and a slash that follows a value divides it.
+ */
+const CHARACTERS_BEFORE_A_REGEX = new Set([
+  '(',
+  ',',
+  '=',
+  ':',
+  '[',
+  '!',
+  '&',
+  '|',
+  '?',
+  '{',
+  ';',
+  '+',
+  '-',
+  '*',
+  '%',
+  '<',
+  '>',
+  '~',
+  '^',
+])
+
+/**
+ * Whether a slash opens a literal of a regular expression.
+ *
+ * The slash that opens a division follows a value, and the slash that
+ * opens a regular expression follows an operator, an opening bracket or a
+ * word that introduces a value.
+ *
+ * The scan reads the text that it receives, so a literal that it holds
+ * keeps its quote: a division that follows a literal is not a regular
+ * expression.
+ */
+function opensARegexLiteral(text: string, index: number): boolean {
+  let cursor = index - 1
+
+  while (cursor >= 0 && /\s/.test(text[cursor])) {
+    cursor -= 1
+  }
+
+  if (cursor < 0) {
+    return true
+  }
+
+  const character = text[cursor]
+
+  if (!/[A-Za-z0-9_$]/.test(character)) {
+    return CHARACTERS_BEFORE_A_REGEX.has(character)
+  }
+
+  let word = character
+  cursor -= 1
+
+  while (cursor >= 0 && /[A-Za-z0-9_$]/.test(text[cursor])) {
+    word = text[cursor] + word
+    cursor -= 1
+  }
+
+  return KEYWORDS_BEFORE_A_REGEX.has(word)
+}
+
+/**
+ * The slash that closes a regular expression, from the one that opens it.
+ *
+ * The scan skips the escaped characters and the classes of characters,
+ * and it answers -1 when the literal does not close in its line: the
+ * slash is then a division.
+ */
+function endOfTheRegexLiteral(text: string, open: number): number {
+  let cursor = open + 1
+
+  while (cursor < text.length) {
+    const character = text[cursor]
+
+    if (character === '\\') {
+      cursor += 2
+      continue
+    }
+
+    if (character === '\n') {
+      return -1
+    }
+
+    if (character === '[') {
+      cursor = endOfTheCharacterClass(text, cursor)
+      continue
+    }
+
+    if (character === '/') {
+      return cursor
+    }
+
+    cursor += 1
+  }
+
+  return -1
+}
+
+/**
+ * The end of a class of characters, from the bracket that opens it.
+ */
+function endOfTheCharacterClass(text: string, open: number): number {
+  let cursor = open + 1
+
+  while (cursor < text.length) {
+    const character = text[cursor]
+
+    if (character === '\\') {
+      cursor += 2
+      continue
+    }
+
+    if (character === '\n') {
+      return cursor
+    }
+
+    if (character === ']') {
+      return cursor + 1
+    }
+
+    cursor += 1
+  }
+
+  return text.length
 }
 
 /**
@@ -786,11 +982,30 @@ function nonCodeRanges(contents: string): Array<[number, number]> {
 
     if (character === '/' && contents[index + 1] === '*') {
       const end = contents.indexOf('*/', index + 2)
-      const stop = end === -1 ? contents.length : end + 2
+
+      // A block that does not close is not a comment: it is the star of a
+      // regular expression, or a source that is broken.
+      if (end === -1) {
+        index += 1
+        continue
+      }
+
+      const stop = end + 2
 
       ranges.push([index, stop])
       index = stop
       continue
+    }
+
+    // A regular expression is a literal: the star that it carries is not
+    // the start of a comment.
+    if (character === '/' && opensARegexLiteral(contents, index)) {
+      const end = endOfTheRegexLiteral(contents, index)
+
+      if (end !== -1) {
+        index = end + 1
+        continue
+      }
     }
 
     if (character === "'" || character === '"' || character === '`') {
