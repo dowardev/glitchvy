@@ -191,6 +191,39 @@ describe('the runtime channel of the development servers', () => {
     ).toBe(false)
   })
 
+  it('does not count an unrelated write as a writer', () => {
+    // A file whose name only carries the token of the backend is the name
+    // of another file.
+    expect(
+      writesTheBackendPublication(
+        `writeFileSync('/tmp/backend-config.json', '{}')`,
+      ),
+    ).toBe(false)
+
+    // The payload of a write is not the path of the write: a payload that
+    // mentions the backend is not a writer.
+    expect(
+      writesTheBackendPublication(
+        `writeFileSync('/tmp/notes.json', JSON.stringify({ backend: 1 }))`,
+      ),
+    ).toBe(false)
+
+    // A file whose name only starts with the token of the backend is the
+    // name of another file.
+    expect(
+      writesTheBackendPublication(
+        `writeFileSync(join(root, 'other-backend.json'), '{}')`,
+      ),
+    ).toBe(false)
+
+    // A directory of the backend does not make the file the publication.
+    expect(
+      writesTheBackendPublication(
+        `writeFileSync('/tmp/backend/data.json', 'x')`,
+      ),
+    ).toBe(false)
+  })
+
   it('counts every call that writes a file as a writer', () => {
     // A write of a library that the package does not use yet writes the
     // publication just the same: the guard cannot know the library.
@@ -312,61 +345,175 @@ describe('the runtime channel of the development servers', () => {
 })
 
 /**
- * The mention of the publication of the backend.
+ * The mention of the constant of the name of the publication of the
+ * backend.
  *
  * The name of the constant counts with its word boundaries, so an
- * identifier that only contains that text is not a mention of it, and
- * the path of the file counts when it is written by hand.
+ * identifier that only contains that text is not a mention of it.
  */
-const MENTION_OF_THE_PUBLICATION = new RegExp(
-  `\\bBACKEND_PUBLICATION_FILE\\b|\\b${BACKEND_PUBLICATION_FILE.replace(/\./g, '\\.')}\\b`,
-)
+const MENTION_OF_THE_CONSTANT = /\bBACKEND_PUBLICATION_FILE\b/
 
 /**
- * The calls of node that write a file.
+ * The calls of node that write a file, with the argument that carries the
+ * path of the file that they write.
  *
  * The list covers the calls of node and the ones of the libraries that
  * write files the same way: the guard cannot know which library a source
  * uses, so it knows the names that write.
+ *
+ * A call that creates a file takes the path of the file in its first
+ * argument, and a call that moves a file takes the path of its
+ * destination in its second one.
  */
-const WRITE_CALLS = [
-  'writeFileSync',
-  'writeFile',
-  'appendFileSync',
-  'appendFile',
-  'createWriteStream',
-  'renameSync',
-  'copyFileSync',
-  'outputFileSync',
-  'outputFile',
-  'writeJsonSync',
-  'writeJson',
-  'truncateSync',
+const WRITE_CALLS: Array<[string, number]> = [
+  ['writeFileSync', 0],
+  ['writeFile', 0],
+  ['appendFileSync', 0],
+  ['appendFile', 0],
+  ['createWriteStream', 0],
+  ['renameSync', 1],
+  ['copyFileSync', 1],
+  ['outputFileSync', 0],
+  ['outputFile', 0],
+  ['writeJsonSync', 0],
+  ['writeJson', 0],
+  ['truncateSync', 0],
 ]
 
 /**
- * The parts of the name of the publication of the backend.
+ * A literal of an expression.
  *
- * The name of the file can be assembled at run time, so a path that
- * carries the parts of the name names the publication even when the name
- * never appears whole.
+ * The literal knows the text that joins it to the next one: only a `+`
+ * joins two literals that compose the name of the file at run time.
  */
-const PARTS_OF_THE_NAME = BACKEND_PUBLICATION_FILE.split('.')
+interface Literal {
+  value: string
+  joined: boolean
+}
 
 /**
- * Whether a text names the publication of the backend.
+ * The literals of an expression, and the code around them.
  *
- * A text names it when it carries the constant of its name or the name of
- * the file, and also when it carries the parts of the name.
+ * The scan reads the literals of a text and leaves the code that carries
+ * them, so a mention of the constant of the name that lives inside a
+ * string is not a mention of the constant.
+ */
+function scanLiterals(text: string): { literals: Literal[]; code: string } {
+  const code = text.split('')
+  const literals: Literal[] = []
+  let index = 0
+  let joined = false
+
+  while (index < text.length) {
+    const character = text[index]
+
+    if (character === "'" || character === '"' || character === '`') {
+      const quote = character
+      const start = index + 1
+      let cursor = index + 1
+      let value = ''
+
+      while (cursor < text.length) {
+        if (text[cursor] === '\\') {
+          value += text[cursor + 1] ?? ''
+          cursor += 2
+          continue
+        }
+
+        if (text[cursor] === quote) {
+          break
+        }
+
+        value += text[cursor]
+        cursor += 1
+      }
+
+      for (let position = start; position < cursor; position += 1) {
+        code[position] = ' '
+      }
+
+      literals.push({ value, joined })
+      joined = false
+      index = cursor + 1
+      continue
+    }
+
+    if (character === '+') {
+      joined = true
+    } else if (!/\s/.test(character)) {
+      joined = false
+    }
+
+    index += 1
+  }
+
+  return { literals, code: code.join('') }
+}
+
+/**
+ * Whether an expression names the publication of the backend.
+ *
+ * An expression names it when it carries the constant of its name in the
+ * code, or when its literals compose the name of the file: the name can
+ * be written by hand, or assembled at run time out of the pieces that a
+ * `+` joins.
+ *
+ * The name of the file is the whole name of the file: a path that only
+ * carries a part of it, or that carries it inside a longer name, is the
+ * path of another file, and the payload of a write never names a file.
  */
 function namesThePublication(text: string): boolean {
-  if (MENTION_OF_THE_PUBLICATION.test(text)) {
+  const { literals, code } = scanLiterals(text)
+
+  if (MENTION_OF_THE_CONSTANT.test(code)) {
     return true
   }
 
-  return PARTS_OF_THE_NAME.every((part) =>
-    new RegExp(`\\b${part}\\b`).test(text),
-  )
+  return composesTheNameOfTheFile(literals)
+}
+
+/**
+ * Whether the literals of an expression compose the name of the file.
+ *
+ * The literals that a `+` joins compose a name at run time, so they are
+ * read as one: a name that is written by hand is a literal that names the
+ * file.
+ */
+function composesTheNameOfTheFile(literals: Literal[]): boolean {
+  let group: Literal[] = []
+
+  for (const literal of literals) {
+    if (literal.joined && group.length > 0) {
+      group.push(literal)
+      continue
+    }
+
+    if (namesTheFile(group)) {
+      return true
+    }
+
+    group = [literal]
+  }
+
+  return namesTheFile(group)
+}
+
+/**
+ * Whether a group of literals names the file of the publication.
+ */
+function namesTheFile(group: Literal[]): boolean {
+  const path = group.map((literal) => literal.value).join('')
+
+  return basenameOf(path) === BACKEND_PUBLICATION_FILE
+}
+
+/**
+ * The name of the file of a path.
+ */
+function basenameOf(path: string): string {
+  const parts = path.split(/[/\\]/)
+
+  return parts[parts.length - 1]
 }
 
 /**
@@ -376,17 +523,18 @@ function namesThePublication(text: string): boolean {
  * it: the only source of the package that names it is the module that
  * reads it.
  *
- * The scan looks for the name of the constant and for its value, so a
- * second writer is seen whether it imports the constant or writes the
- * path of the file by hand. It walks the whole package of production: the
- * sources of the root of the package are production sources too.
+ * The scan looks for the constant of the name in the code of the source,
+ * and for the name of the file in the literals of the source, so a second
+ * writer is seen whether it imports the constant or writes the path of
+ * the file by hand. It walks the whole package of production: the sources
+ * of the root of the package are production sources too.
  */
 function sourcesThatNameTheBackendPublication(): string[] {
   const frontRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..')
   const found: string[] = []
 
   for (const file of productionSources(frontRoot)) {
-    if (MENTION_OF_THE_PUBLICATION.test(readFileSync(file, 'utf8'))) {
+    if (namesThePublication(readFileSync(file, 'utf8'))) {
       found.push(relative(frontRoot, file))
     }
   }
@@ -423,33 +571,50 @@ function sourcesThatWriteTheBackendPublication(): string[] {
  * documentation string writes nothing, so it is not a writer. The same
  * goes for a write that only appears in a comment or in a string: a line
  * of a comment that shows the call is not a call.
+ *
+ * Only the path of the write is read: the payload of a write never names
+ * a file, and the path is the argument that the call of write takes.
  */
 function writesTheBackendPublication(contents: string): boolean {
   const bound = variablesBoundToThePublication(contents)
 
-  for (const call of WRITE_CALLS) {
+  for (const [call, pathArgument] of WRITE_CALLS) {
     let index = contents.indexOf(`${call}(`)
 
     while (index !== -1) {
-      const argumentsOfTheCall = argumentsOfCall(contents, index + call.length)
+      if (!isInsideNonCode(contents, index)) {
+        const argumentsOfTheCall = argumentsOfCall(contents, index + call.length)
+        const path = argumentsOfTheCall[pathArgument]
 
-      if (
-        !isInsideNonCode(contents, index) &&
-        namesThePublication(argumentsOfTheCall)
-      ) {
-        return true
-      }
-
-      for (const name of bound) {
-        if (
-          !isInsideNonCode(contents, index) &&
-          new RegExp(`\\b${name}\\b`).test(argumentsOfTheCall)
-        ) {
+        if (path !== undefined && writesThePublication(path, bound)) {
           return true
         }
       }
 
       index = contents.indexOf(`${call}(`, index + call.length)
+    }
+  }
+
+  return false
+}
+
+/**
+ * Whether the path of a write names the publication of the backend.
+ *
+ * The path names it when it carries the constant of its name or when it
+ * composes the name of the file, and also when it carries a variable
+ * that is bound to one of them.
+ */
+function writesThePublication(path: string, bound: Set<string>): boolean {
+  if (namesThePublication(path)) {
+    return true
+  }
+
+  const { code } = scanLiterals(path)
+
+  for (const name of bound) {
+    if (new RegExp(`\\b${name}\\b`).test(code)) {
+      return true
     }
   }
 
@@ -536,7 +701,7 @@ function variablesBoundToThePublication(contents: string): Set<string> {
   const pattern = /(\w+)\s*=\s*([^;\n]*)/g
 
   for (const match of contents.matchAll(pattern)) {
-    if (namesThePublication(match[2])) {
+    if (!isInsideNonCode(contents, match.index) && namesThePublication(match[2])) {
       bound.add(match[1])
     }
   }
@@ -546,23 +711,92 @@ function variablesBoundToThePublication(contents: string): Set<string> {
 
 /**
  * The arguments of a call, from the parenthesis that opens it.
+ *
+ * The arguments are the pieces between the commas of the call, so a
+ * comma that belongs to a nested call or to a string does not split an
+ * argument.
  */
-function argumentsOfCall(contents: string, open: number): string {
+function argumentsOfCall(contents: string, open: number): string[] {
+  const inner = contents.slice(open + 1, closeOfTheCall(contents, open))
+  const argumentsOfTheCall: string[] = []
+  let depth = 0
+  let start = 0
+  let index = 0
+
+  while (index < inner.length) {
+    const character = inner[index]
+
+    if (character === "'" || character === '"' || character === '`') {
+      index = endOfTheLiteral(inner, index)
+      continue
+    }
+
+    if (character === '(' || character === '[' || character === '{') {
+      depth += 1
+    } else if (character === ')' || character === ']' || character === '}') {
+      depth -= 1
+    } else if (character === ',' && depth === 0) {
+      argumentsOfTheCall.push(inner.slice(start, index))
+      start = index + 1
+    }
+
+    index += 1
+  }
+
+  argumentsOfTheCall.push(inner.slice(start))
+
+  return argumentsOfTheCall
+}
+
+/**
+ * The parenthesis that closes a call, from the one that opens it.
+ */
+function closeOfTheCall(contents: string, open: number): number {
   let depth = 0
 
   for (let index = open; index < contents.length; index += 1) {
-    if (contents[index] === '(') {
+    const character = contents[index]
+
+    if (character === "'" || character === '"' || character === '`') {
+      index = endOfTheLiteral(contents, index) - 1
+      continue
+    }
+
+    if (character === '(') {
       depth += 1
-    } else if (contents[index] === ')') {
+    } else if (character === ')') {
       depth -= 1
 
       if (depth === 0) {
-        return contents.slice(open + 1, index)
+        return index
       }
     }
   }
 
-  return contents.slice(open + 1)
+  return contents.length
+}
+
+/**
+ * The end of a literal, from the quote that opens it.
+ */
+function endOfTheLiteral(text: string, open: number): number {
+  const quote = text[open]
+  let cursor = open + 1
+
+  while (cursor < text.length) {
+    if (text[cursor] === '\\') {
+      cursor += 2
+      continue
+    }
+
+    if (text[cursor] === quote) {
+      return cursor + 1
+    }
+
+    cursor += 1
+  }
+
+  return text.length
 }
 
 /**
