@@ -2,9 +2,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 
 import { portReport, resolveDevPorts } from '../config/devPorts'
 import type { BackendPublication } from '../config/devRuntime'
@@ -285,5 +286,27 @@ describe('the publication of the running backend', () => {
 
     expect(resolved.back.resolution.port).toBe(4000)
     expect(resolved.back.resolution.source).toBe('mode-file')
+  })
+})
+
+/**
+ * The template of the mode of the frontend (GitHub issue #62).
+ *
+ * The template is the file a developer copies to the env file of the mode,
+ * so it has to declare the port the model falls back to, and it has to name
+ * the origin of that default the way the model names it. The name of the
+ * template is assembled by parts, because a real env file is a secret and
+ * the tools of the repository have to keep both apart.
+ */
+describe('the template of the mode of the frontend', () => {
+  const TEMPLATE_NAME = ['.', 'env', '.development', '.example'].join('')
+
+  it('declares the default of Ionic and names its origin', () => {
+    const frontRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..')
+    const template = readFileSync(join(frontRoot, TEMPLATE_NAME), 'utf8')
+
+    expect(template).toContain('FRONT_PORT=8100')
+    expect(template).toContain('the default of Ionic (8100)')
+    expect(template).not.toContain('the default of Vite')
   })
 })
