@@ -375,6 +375,18 @@ describe('the runtime channel of the development servers', () => {
     ).toBe(true)
   })
 
+  it('composes the name of the file out of a concatenation of literals with a comment between them', () => {
+    // A comment between the operand and the operator does not change the
+    // operator: the plus still joins two literals, so the value that it
+    // carries is known and the pieces of the template compose the name
+    // of the file.
+    expect(
+      writesTheBackendPublication(
+        "writeFileSync(`back${'end' /* the end */ + ''}.json`, '{}')",
+      ),
+    ).toBe(true)
+  })
+
   it('decides the value of an interpolation from its own source', () => {
     // The source of the interpolation decides the value, and not the
     // code that the caller happens to have blanked: a literal is a
@@ -771,7 +783,7 @@ function isKnownAtRunTime(source: string): boolean {
   for (let position = 0; position < scan.code.length; position += 1) {
     if (
       scan.code[position] === '+' &&
-      !hasAnOperandOnItsLeft(source, position)
+      !hasAnOperandOnItsLeft(scan.code, position)
     ) {
       return false
     }
@@ -786,10 +798,14 @@ function isKnownAtRunTime(source: string): boolean {
  * The operand of a binary plus is the literal that precedes it or the
  * name that precedes it. A plus that has no operand on its left is a
  * unary plus, and a unary plus does not join two literals.
+ *
+ * The code that the scan returns is the one that decides: a comment
+ * lives in it as blank space, so a comment between the operand and the
+ * operator does not hide the operand.
  */
-function hasAnOperandOnItsLeft(source: string, position: number): boolean {
+function hasAnOperandOnItsLeft(code: string, position: number): boolean {
   for (let index = position - 1; index >= 0; index -= 1) {
-    const character = source[index]
+    const character = code[index]
 
     if (/\s/.test(character)) {
       continue
