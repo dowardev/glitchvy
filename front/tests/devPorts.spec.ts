@@ -78,7 +78,7 @@ describe('the ports of the development', () => {
 
     const resolved = resolve()
 
-    expect(resolved.front.resolution.port).toBe(5173)
+    expect(resolved.front.resolution.port).toBe(8100)
     expect(resolved.front.resolution.source).toBe('default')
 
     const ignored = resolved.ignored.filter((entry) => entry.name === 'FRONT_PORT')
@@ -182,7 +182,7 @@ describe('the ports of the development', () => {
       notices: resolved.notices,
     })
 
-    expect(lines.some((line) => line.includes('the frontend port is 5173'))).toBe(true)
+    expect(lines.some((line) => line.includes('the frontend port is 8100'))).toBe(true)
     expect(lines.some((line) => line.includes('the backend port is 4000'))).toBe(true)
     expect(lines.some((line) => line.includes('the proxy targets http://localhost:4000'))).toBe(
       true,

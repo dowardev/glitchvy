@@ -9,7 +9,7 @@
  *
  * The chains, from the strongest source to the weakest:
  *
- *   Frontend: FRONT_PORT (shell) > the env file of the mode > 5173.
+ *   Frontend: FRONT_PORT (shell) > the env file of the mode > 8100.
  *   Backend:  BACK_PORT (shell) > SERVER_PORT (exported) > the env file of
  *             the mode > the generic env file > 8000.
  *
@@ -37,9 +37,11 @@ import {
 } from './envMode.ts'
 
 /**
- * The default of the frontend: the port of Vite.
+ * The default of the frontend: the port of Ionic, the framework the SPA
+ * is built with. The dev server of this repository is Vite, but the
+ * project follows the convention of the framework it is built with.
  */
-export const DEFAULT_FRONT_PORT = 5173
+export const DEFAULT_FRONT_PORT = 8100
 
 /**
  * The default of the backend: the port of Laravel.
@@ -142,7 +144,7 @@ export function isValidPort(value: string | undefined): boolean {
 
 /**
  * The port of the frontend: the shell, then the env file of the mode, then
- * the default of Vite.
+ * the default of Ionic.
  */
 export function resolveFrontPort(params: {
   shell: Record<string, string | undefined>
@@ -200,7 +202,7 @@ export function resolveFrontPort(params: {
     resolution: {
       port: params.defaultPort ?? DEFAULT_FRONT_PORT,
       source: 'default',
-      origin: 'the default of Vite',
+      origin: 'the default of Ionic',
     },
     rejected,
   }

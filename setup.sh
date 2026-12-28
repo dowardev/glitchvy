@@ -491,11 +491,10 @@ configure_backend() {
         local default_app_name default_app_url default_frontend_url default_db_connection
         default_app_name="${prev_app_name:-$(grep -E "^APP_NAME=" "$example_file" | cut -d= -f2- | tr -d '"' || echo "Glitchvy")}"
         default_app_url="${prev_app_url:-$(grep -E "^APP_URL=" "$example_file" | cut -d= -f2- || echo "http://localhost:8000")}"
-        # The default of the admin SPA in development is the port of the
-        # Vite dev server (front/.env.development declares it as
-        # FRONT_PORT). The file of the mode decides it, and the shell
-        # overrides it for one run.
-        default_frontend_url="${prev_frontend_url:-$(grep -E "^FRONTEND_URL=" "$example_file" | cut -d= -f2- || echo "http://localhost:5173")}"
+        # The default of the admin SPA in development is the port of Ionic
+        # (8100); front/.env.development declares it as FRONT_PORT. The
+        # file of the mode decides it, and the shell overrides it for one run.
+        default_frontend_url="${prev_frontend_url:-$(grep -E "^FRONTEND_URL=" "$example_file" | cut -d= -f2- || echo "http://localhost:8100")}"
         default_db_connection="${prev_db_connection:-mysql}"
 
         app_name="$(ask "App name" "$default_app_name")"
@@ -509,7 +508,7 @@ configure_backend() {
         while :; do
             frontend_url="$(ask "Admin SPA URL (frontend)" "$default_frontend_url")"
             frontend_url="$(normalize_url "$frontend_url")" && break
-            log_error "URL cannot be empty. Enter something like http://localhost:5173"
+            log_error "URL cannot be empty. Enter something like http://localhost:8100"
         done
         sed_set ".env" "FRONTEND_URL" "$frontend_url" || die $?
         if [ "$DEV_MODE" = true ]; then

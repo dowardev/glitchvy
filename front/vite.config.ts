@@ -194,7 +194,7 @@ export default defineConfig(({ mode }) => {
     server: {
       // The port of the dev server comes from the resolver: the env file
       // of the mode decides it, the shell overrides it for one run, and
-      // the default of Vite (5173) is the fallback.
+      // the default of Ionic (8100) is the fallback.
       port: front.resolution.port,
       // An occupied port fails loudly instead of silently moving to the
       // next one: the port of the file is a decision, not a suggestion.

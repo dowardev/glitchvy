@@ -189,7 +189,7 @@ class ServerPortResolverTest extends TestCase
 
         $resolution = $this->frontendPort();
 
-        $this->assertSame(5173, $resolution['port']);
+        $this->assertSame(8100, $resolution['port']);
         $this->assertSame('default', $resolution['source']);
         $this->assertCount(2, $resolution['rejected']);
     }

@@ -25,7 +25,7 @@
 |
 |   1. FRONT_PORT in the shell
 |   2. FRONT_PORT in the env file of the mode (front/.env.<mode>)
-|   3. 5173, the default of Vite
+|   3. 8100, the default of Ionic
 |
 | This file runs BEFORE Laravel loads the env files (it is required at the
 | top of bootstrap/app.php), so the resolved values are already in the
@@ -299,7 +299,7 @@ if (! function_exists('glitchvy_env_port_valid')) {
                     'origin' => glitchvy_env_label($modeFile),
                     'label' => glitchvy_env_label($modeFile),
                 ],
-            ], 5173, 'the default of Vite');
+            ], 8100, 'the default of Ionic');
         }
 
         // The generic file and the local variants of the frontend never
