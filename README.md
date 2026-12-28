@@ -75,15 +75,31 @@ The three top-level directories mirror the runtime split: **`packages/`** is the
 ```bash
 cd back
 composer install
-php artisan migrate --seed
+cp .env.example .env
+php artisan key:generate
 php artisan serve  # → http://127.0.0.1:8000
 ```
+
+The repository carries a migrated and seeded SQLite database
+(`back/database/database.sqlite`): with `DB_CONNECTION=sqlite` in `.env` the
+API runs without any external service. With MySQL, run
+`php artisan migrate --seed` first.
+
+The seeder creates an initial admin user (`admin@glitchvy.app`) and prints a
+random password to stdout when it seeds a new database. The database that the
+repository ships is already seeded, so it has no printed password: give the
+admin of the shipped one a password of your own with
+
+```bash
+cd back
+php artisan tinker --execute="App\\Models\\User::where('email', 'admin@glitchvy.app')->update(['password' => bcrypt('your-password')])"
+```
+
+Log in via the front, or use the API directly.
 
 The port of the API is decided by `back/.env.development` (`SERVER_PORT`),
 and `BACK_PORT` in the shell overrides it for one run. See [the ports of the
 development](#the-ports-of-the-development).
-
-The seeder creates an initial admin user (`admin@glitchvy.app`) and prints a random password to stdout. Log in via the front, or use the API directly.
 
 **No demo data in this database.** The demo lives in its own sandbox, so a
 freshly migrated database shows empty lists. To see a populated app:
@@ -114,6 +130,10 @@ cd front
 pnpm install
 pnpm dev   # → http://localhost:8100
 ```
+
+`ionic serve` works as well, and it takes the same port: it needs the Ionic
+CLI (`npm install -g @ionic/cli`), and the port it takes is the one of the
+model, because 8100 is the port of the Ionic CLI.
 
 `VITE_GLITCHVY_API_URL` defaults to `/api` (proxied to Laravel in dev). The
 target of the proxy follows the resolved port of the API, so it never points
