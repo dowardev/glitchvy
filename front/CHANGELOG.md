@@ -25,6 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The default port of the frontend is 8100, the port of Ionic, the framework the SPA is built with (it was 5173, the default of Vite). The model of [issue #62](https://github.com/dowardev/glitchvy/issues/62) still decides it: `front/.env.development` declares `FRONT_PORT=8100`, and `FRONT_PORT` in the shell moves it for one run.
 - A mutating request that the API refuses with `419` (stale CSRF token) now bootstraps a fresh token and is retried once, instead of failing the action outright.
 - The CSRF bootstrap no longer goes through the JSON request path: the endpoint answers `204` without a body (its effect is the cookie it sets), so reading a body from it was a contract mismatch.
 - The admin token is no longer kept in `localStorage`. The session lives in an httpOnly cookie the browser attaches on its own, and the SPA restores the session from `GET /api/auth/me` on boot. A token in `localStorage` was readable by any XSS and survived the browser session.

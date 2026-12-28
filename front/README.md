@@ -33,7 +33,7 @@ Start the dev server:
 pnpm dev
 ```
 
-It listens on port **5173**, the port the file of the mode declares
+It listens on port **8100**, the port the file of the mode declares
 (`front/.env.development`) and the port `FRONT_PORT` in the shell overrides
 for one run.
 
@@ -48,11 +48,11 @@ The dev server publishes the port it really took in `.dev-runtime/` (ignored
 by git), so the API can name that origin in its allowlists even when the port
 came from a `--port` of the command.
 
-The Ionic CLI (`ionic s`) starts its own server on port 8100 with its own
-`--port`: that port lives in the command of that server only, so the model
-does not decide it. The dev server still publishes the port it really took, so
-the API names that origin in its allowlists; use `pnpm dev` when the port has
-to come from the model.
+The Ionic CLI (`ionic s`) starts its own server with its own `--port`: that
+port lives in the command of that server only, so the model does not decide
+it. The dev server still publishes the port it really took, so the API names
+that origin in its allowlists; use `pnpm dev` when the port has to come from
+the model.
 
 ### Environment Variables
 
@@ -65,7 +65,7 @@ cp .env.example .env.local
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `VITE_GLITCHVY_API_URL` | `/api` | API base path (proxied in dev) |
-| `FRONT_PORT` | `5173` | The port of the dev server, in `front/.env.development`. `FRONT_PORT` in the shell overrides it for one run |
+| `FRONT_PORT` | `8100` | The port of the dev server, in `front/.env.development`. `FRONT_PORT` in the shell overrides it for one run |
 | `VITE_GLITCHVY_PROXY_TARGET` | the resolved port of the API | The target of the proxy. It follows the resolved backend port; an explicit value in the shell wins for that run, the same variable in a file is reported as ignored |
 | `VITE_GLITCHVY_CSP_CONNECT_SRC` | `'self'` | `connect-src` of the production CSP. Add the API origin when the SPA is served from another host (e.g. `'self' https://errors.dowar.xyz`) |
 
@@ -222,14 +222,16 @@ PATCH  /api/glitchvy/issues/{id}/status # Update the status of an issue
 of the mode, with the shell overriding it), so the API and the SPA always
 agree on the port.
 
-`ionic serve` also runs Vite, but it starts the server on port 8100 with its
-own `--port`, which lives in the command of that server only: the model does
+`ionic serve` also runs Vite, but it starts the server with its own
+`--port`, which lives in the command of that server only: the model does
 not decide it, and the documentation cannot name it. The dev server still
 publishes the port it really took, so the API allowlists that origin, but the
 port stays outside the model.
 
-8100 is the default of the Ionic CLI, not the default of this project: the
-SPA of this repository runs under Vite, whose default is 5173.
+8100 is the default of this project: it is the port of Ionic, the framework
+the SPA is built with. The dev server of this repository is Vite, but the
+project follows the convention of the framework it is built with, so the
+default of the model and the default of the Ionic CLI are the same port.
 
 ## License
 

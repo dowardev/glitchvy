@@ -46,7 +46,7 @@ Key environment variables (see `.env.example`):
 | `SANCTUM_STATEFUL_DOMAINS` | Extra origins allowed to authenticate with the session cookie. The loopback origins are stateful in every environment | (empty: `config/sanctum.php` adds the loopback) |
 | `CORS_ALLOWED_ORIGINS` | Origins allowed to call the API (`*` by default: the SDK posts from the consumer app's own origin) | `*` |
 | `SERVER_PORT` | The port of the API, in `back/.env.development`. `BACK_PORT` in the shell overrides it for one run | `8000` |
-| `FRONTEND_URL` | The origin of the SPA. A loopback origin takes the resolved frontend port | `http://localhost:5173` |
+| `FRONTEND_URL` | The origin of the SPA. A loopback origin takes the resolved frontend port | `http://localhost:8100` |
 | `SESSION_SAME_SITE` | SameSite attribute of the session cookie | `lax` |
 | `SESSION_SECURE_COOKIE` | Send the session cookie over HTTPS only | `false` |
 

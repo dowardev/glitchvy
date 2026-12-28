@@ -26,6 +26,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The default ports of the development are 8100 for the frontend (the port of Ionic, the framework the SPA is built with) and 8000 for the API (the default of Laravel). Detail: `back/CHANGELOG.md` and `front/CHANGELOG.md`.
 - The allowlists of the API (CORS and Sanctum) name the origin the SPA really serves, so a run that moves the frontend does not have to move them by hand. Detail: `back/CHANGELOG.md`.
 - The admin session lives in an httpOnly cookie instead of a token kept in `localStorage`, and the SPA restores it when it boots. Detail: `front/CHANGELOG.md`.
 - The queue of the SDK changed shape: `flush()` drains the queue without deleting it and the internal `flushQueue()` now reports `{ sent, requeued, dropped }` and claims the events it delivers instead of reserving them on the read (`peekAll()` is gone). Detail: `packages/sdk/CHANGELOG.md`.

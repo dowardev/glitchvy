@@ -27,7 +27,7 @@ The chains, from the strongest source to the weakest:
 
 | Side | Chain |
 |---|---|
-| Frontend | `FRONT_PORT` (shell) → `FRONT_PORT` of `front/.env.<mode>` → `5173` |
+| Frontend | `FRONT_PORT` (shell) → `FRONT_PORT` of `front/.env.<mode>` → `8100` |
 | Backend | `BACK_PORT` (shell) → `SERVER_PORT` (exported) → `SERVER_PORT` of `back/.env.<mode>` → `SERVER_PORT` of `back/.env` → `8000` |
 
 The rules that come with them:

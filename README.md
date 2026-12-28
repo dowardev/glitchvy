@@ -112,16 +112,17 @@ curl -X POST http://127.0.0.1:8000/api/auth/login \
 ```bash
 cd front
 pnpm install
-pnpm dev   # → http://localhost:5173
+pnpm dev   # → http://localhost:8100
 ```
 
 `VITE_GLITCHVY_API_URL` defaults to `/api` (proxied to Laravel in dev). The
 target of the proxy follows the resolved port of the API, so it never points
 at a different backend than the one that runs.
 
-5173 is the default of Vite, the dev server of this repository. 8100 is the
-default of the Ionic CLI, which this repository does not use as its dev
-server; see `front/README.md`.
+8100 is the default of the frontend: the port of Ionic, the framework the SPA
+is built with. The dev server of this repository is Vite, but the project
+follows the convention of the framework it is built with; see
+`front/README.md`.
 
 ### SDK (consumer installable)
 
@@ -152,7 +153,7 @@ never disagree.
 
 | Side | Chain (strongest first) |
 |---|---|
-| Frontend | `FRONT_PORT` (shell) → `FRONT_PORT` of `front/.env.<mode>` → `5173` |
+| Frontend | `FRONT_PORT` (shell) → `FRONT_PORT` of `front/.env.<mode>` → `8100` |
 | Backend | `BACK_PORT` (shell) → `SERVER_PORT` (exported) → `SERVER_PORT` of `back/.env.<mode>` → `SERVER_PORT` of `back/.env` → `8000` |
 
 ```bash
