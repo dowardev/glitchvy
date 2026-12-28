@@ -49,9 +49,10 @@ by git), so the API can name that origin in its allowlists even when the port
 came from a `--port` of the command.
 
 The Ionic CLI (`ionic s`) starts its own server on port 8100 with its own
-`--port`: that port lives in the command of that server only, so the API
-cannot name it in its allowlists. Use `pnpm dev` when the SPA has to talk to
-the API of this machine.
+`--port`: that port lives in the command of that server only, so the model
+does not decide it. The dev server still publishes the port it really took, so
+the API names that origin in its allowlists; use `pnpm dev` when the port has
+to come from the model.
 
 ### Environment Variables
 
@@ -222,8 +223,13 @@ of the mode, with the shell overriding it), so the API and the SPA always
 agree on the port.
 
 `ionic serve` also runs Vite, but it starts the server on port 8100 with its
-own `--port`: the API cannot see that port, so the allowlists of the API do
-not name the origin the SPA serves.
+own `--port`, which lives in the command of that server only: the model does
+not decide it, and the documentation cannot name it. The dev server still
+publishes the port it really took, so the API allowlists that origin, but the
+port stays outside the model.
+
+8100 is the default of the Ionic CLI, not the default of this project: the
+SPA of this repository runs under Vite, whose default is 5173.
 
 ## License
 

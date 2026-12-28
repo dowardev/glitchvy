@@ -154,10 +154,11 @@ Two ways to authenticate:
 **Which origins open a session.** The stateful domains are the loopback
 interface plus whatever `SANCTUM_STATEFUL_DOMAINS` declares. The loopback
 entries are `localhost`, `localhost:*`, `127.0.0.1`, `127.0.0.1:*`, `[::1]` and
-`[::1]:*`: the port wildcard is on purpose, because the admin SPA runs on a
-port of its own (Ionic picks a free one, and it changes between runs), and a
-domain without a port does not match the bare host — `localhost` alone would
-leave the SPA unauthenticated on every port but the default one.
+`[::1]:*`: the port wildcard is on purpose, because the port of the admin SPA
+can move (the shell overrides it for one run, and the dev server publishes the
+port it really took), and a domain without a port does not match the bare host
+— `localhost` alone would leave the SPA unauthenticated on every port but the
+default one.
 
 The wildcard is a `Str::is` pattern, not a Sanctum feature: Sanctum matches the
 browser origin against `"<entry>/*"` and `Str::is` understands the glob, so

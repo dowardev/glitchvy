@@ -119,6 +119,10 @@ pnpm dev   # → http://localhost:5173
 target of the proxy follows the resolved port of the API, so it never points
 at a different backend than the one that runs.
 
+5173 is the default of Vite, the dev server of this repository. 8100 is the
+default of the Ionic CLI, which this repository does not use as its dev
+server; see `front/README.md`.
+
 ### SDK (consumer installable)
 
 In a real consumer app:
