@@ -233,15 +233,21 @@ model of ports:
   the CLI that port before the CLI computes its own, so the precedence is
   the same (the option of the command line, then the shell, then the file
   of the mode, then the default of Ionic). The port that the model names
-  has to be free: the hook fails with a clear message when the port is
-  taken, on every source of the model (the option of the command line
-  included), because the Ionic CLI takes the first free port from the one
-  it holds. The check binds the same address that the dev server uses, and
-  it tells a port that another process holds from a port that this user
-  cannot bind. A port that another process takes between the check and the
-  bind of the CLI can still move the dev server: the publication of the
-  runtime channel (`.dev-runtime/frontend.json`) names the port that the
-  dev server really took.
+  has to be free at the moment of the check: the hook fails with a clear
+  message when the port is taken, on every source of the model (the option
+  of the command line included), because the Ionic CLI takes the first free
+  port from the one it holds. The check binds the same address that the dev
+  server uses, and it tells a port that another process holds from a port
+  that this user cannot bind.
+
+  The check is a point in time. `pnpm dev:admin` never moves to another port
+  silently (`strictPort: true`): a busy port is a failure with a clear
+  message. The Ionic CLI resolves its own port before it starts Vite and
+  takes the first free port at or above the one it holds, so a port that
+  another process takes between the check and that bind still moves the dev
+  server, with no failure and no report. The publication of the runtime
+  channel (`.dev-runtime/frontend.json`) names the port that the dev server
+  really took, and the proxy follows it.
 
 To choose the port explicitly under Ionic, use its own option
 (`ionic serve --port=9001`). To move the API and the SPA at once, use the

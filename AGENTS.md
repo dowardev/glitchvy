@@ -170,17 +170,22 @@ process of the CLI, before the CLI computes the port of the dev server, and
 it gives the CLI the port of the model. A direct `ionic serve` therefore
 obeys the same precedence as `pnpm dev:admin`: the option of the command
 line wins, then the shell, then the env file of the mode, then the default
-of Ionic. The port that the model names has to be free, because the dev
-server never moves to another port silently (`strictPort: true` in
-`front/vite.config.ts`): the hook fails with a clear message when the port
-is taken, on every source of the model (the option of the command line
-included), because the Ionic CLI takes the first free port from the one it
-holds. The check binds the same address that the dev server uses, and it
-tells a port that another process holds from a port that this user cannot
-bind. A port that another process takes between the check and the bind of
-the CLI can still move the dev server: the publication of the runtime
-channel (`.dev-runtime/frontend.json`) names the port that the dev server
-really took.
+of Ionic. The port that the model names has to be free at the moment of the
+check: the hook fails with a clear message when the port is taken, on every
+source of the model (the option of the command line included), because the
+Ionic CLI takes the first free port from the one it holds. The check binds
+the same address that the dev server uses, and it tells a port that another
+process holds from a port that this user cannot bind.
+
+The check is a point in time, and the guarantee has two sides. The dev
+server of this repository never moves to another port silently
+(`strictPort: true` in `front/vite.config.ts`): a busy port is a failure
+with a clear message. The Ionic CLI resolves its own port before it starts
+Vite, and it takes the first free port at or above the one it holds, so a
+port that another process takes between the check and that bind still moves
+the dev server, with no failure and no report. The publication of the
+runtime channel (`.dev-runtime/frontend.json`) names the port that the dev
+server really took, and the proxy of the dev server follows it.
 To choose the port explicitly, use the option of Ionic (`ionic serve
 --port=9001`) or the variable of the model with the command of the
 repository (`FRONT_PORT=9001 pnpm dev:admin`).
