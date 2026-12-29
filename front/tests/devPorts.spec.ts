@@ -221,6 +221,15 @@ describe('the ports of the development', () => {
     expect(resolved.front.rejected).toHaveLength(0)
   })
 
+  it('names the option of the command line as the origin when it decides alone', () => {
+    const resolved = resolve({}, ['vite', '--port=8100'])
+
+    expect(resolved.front.resolution.port).toBe(8100)
+    expect(resolved.front.resolution.source).toBe('option')
+    expect(resolved.front.resolution.origin).toBe('the --port option of the command line')
+    expect(resolved.front.rejected).toHaveLength(0)
+  })
+
   it('reports the option of the command line and the declaration it displaces', () => {
     const resolved = resolve({ FRONT_PORT: '9000' }, ['vite', '--port=8105'])
     const lines = portReport({

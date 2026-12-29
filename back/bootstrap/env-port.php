@@ -221,7 +221,7 @@ if (! function_exists('glitchvy_env_port_valid')) {
 
         if ($option !== null) {
             if (glitchvy_env_port_valid($option)) {
-                if ($model['port'] === (int) $option) {
+                if ($model['port'] === (int) $option && $model['declared'] !== null) {
                     // The option agrees with the declaration: it displaces
                     // nothing, and the declaration keeps the origin of the
                     // port.

@@ -202,6 +202,19 @@ class ServerPortResolverTest extends TestCase
         $this->assertSame([], $resolution['rejected']);
     }
 
+    public function test_the_option_of_the_command_line_names_its_own_origin_when_it_decides_alone(): void
+    {
+        $resolution = $this->backendPort(['artisan', 'serve', '--port=8000']);
+
+        // Nothing is declared, so the option of the command line decides
+        // the port alone: the report names it as the origin, not the
+        // default that happens to hold the same number.
+        $this->assertSame(8000, $resolution['port']);
+        $this->assertSame('option', $resolution['source']);
+        $this->assertSame('the --port option of the command line', $resolution['origin']);
+        $this->assertSame([], $resolution['rejected']);
+    }
+
     public function test_the_command_is_recognized_after_the_global_options(): void
     {
         // The command is looked for semantically, not by its position.
