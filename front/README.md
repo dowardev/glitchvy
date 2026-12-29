@@ -35,10 +35,12 @@ pnpm dev
 
 It listens on port **8100**, the port the file of the mode declares
 (`front/.env.development`) and the port `FRONT_PORT` in the shell overrides
-for one run.
+for one run. The `--port` of the command line wins over both, and the
+declaration that it displaces is reported.
 
 ```bash
-FRONT_PORT=5174 pnpm dev   # → http://localhost:5174
+FRONT_PORT=8101 pnpm dev   # → http://localhost:8101
+pnpm dev --port=8102       # → http://localhost:8102
 ```
 
 The mode of the SPA is the mode of Vite (`--mode`): `front/.env.<mode>` is the
@@ -48,11 +50,13 @@ The dev server publishes the port it really took in `.dev-runtime/` (ignored
 by git), so the API can name that origin in its allowlists even when the port
 came from a `--port` of the command.
 
-The Ionic CLI (`ionic s`) starts its own server with its own `--port`: that
-port lives in the command of that server only, so the model does not decide
-it. The dev server still publishes the port it really took, so the API names
-that origin in its allowlists; use `pnpm dev` when the port has to come from
-the model.
+The Ionic CLI (`ionic s`) starts the server with a `--port` of its own: it
+takes the first free port from 8100 and injects it in the command of Vite.
+That option wins over the variables of the shell and over the file of the
+mode, so the report names the port that the dev server really took and the
+declaration that the option displaced. The dev server publishes that port in
+`.dev-runtime/` (ignored by git), so the API can name that origin in its
+allowlists.
 
 ### Environment Variables
 
@@ -218,15 +222,19 @@ PATCH  /api/glitchvy/issues/{id}/status # Update the status of an issue
 
 ## Ionic CLI vs Vite
 
-**Use `pnpm dev`** for development: it uses the port of the model (the file
-of the mode, with the shell overriding it), so the API and the SPA always
-agree on the port.
+**Both commands are supported.** They run the same Vite, with the same
+model of ports:
 
-`ionic serve` also runs Vite, but it starts the server with its own
-`--port`, which lives in the command of that server only: the model does
-not decide it, and the documentation cannot name it. The dev server still
-publishes the port it really took, so the API allowlists that origin, but the
-port stays outside the model.
+- `pnpm dev` uses the port of the model: the option of the command line,
+  then the file of the mode, with the shell overriding it.
+- `ionic serve` injects a `--port` of its own (it takes the first free
+  port from 8100), and that option wins over the shell and over the file of
+  the mode: the report names the port that the dev server really took and
+  the declaration that the option displaced.
+
+To choose the port explicitly under Ionic, use its own option
+(`ionic serve --port=9001`). To move the API and the SPA at once, use the
+variables of the model (`BACK_PORT=9000 FRONT_PORT=9001 pnpm dev:admin`).
 
 8100 is the default of this project: it is the port of Ionic, the framework
 the SPA is built with. The dev server of this repository is Vite, but the

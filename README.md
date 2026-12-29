@@ -132,8 +132,11 @@ pnpm dev   # → http://localhost:8100
 ```
 
 `ionic serve` works as well, and it takes the same port: it needs the Ionic
-CLI (`npm install -g @ionic/cli`), and the port it takes is the one of the
-model, because 8100 is the port of the Ionic CLI.
+CLI (`npm install -g @ionic/cli`), and 8100 is the port of the Ionic CLI.
+The Ionic CLI injects a `--port` of its own (the first free port from 8100),
+and that option wins over the shell and over the file of the mode: the
+report names the port that the dev server really took and the declaration
+that the option displaced.
 
 `VITE_GLITCHVY_API_URL` defaults to `/api` (proxied to Laravel in dev). The
 target of the proxy follows the resolved port of the API, so it never points
@@ -173,13 +176,13 @@ never disagree.
 
 | Side | Chain (strongest first) |
 |---|---|
-| Frontend | `FRONT_PORT` (shell) → `FRONT_PORT` of `front/.env.<mode>` → `8100` |
-| Backend | `BACK_PORT` (shell) → `SERVER_PORT` (exported) → `SERVER_PORT` of `back/.env.<mode>` → `SERVER_PORT` of `back/.env` → `8000` |
+| Frontend | `--port` (command line) → `FRONT_PORT` (shell) → `FRONT_PORT` of `front/.env.<mode>` → `8100` |
+| Backend | `--port` (command line) → `BACK_PORT` (shell) → `SERVER_PORT` (exported) → `SERVER_PORT` of `back/.env.<mode>` → `SERVER_PORT` of `back/.env` → `8000` |
 
 ```bash
 BACK_PORT=9000 pnpm dev:back            # the API on 9000
-FRONT_PORT=5174 pnpm dev:admin          # the SPA on 5174
-BACK_PORT=9000 FRONT_PORT=5174 pnpm dev:admin   # the proxy follows 9000
+FRONT_PORT=8101 pnpm dev:admin          # the SPA on 8101
+BACK_PORT=9000 FRONT_PORT=8101 pnpm dev:admin   # the proxy follows 9000
 ```
 
 - The file of the mode decides: `front/.env.development` and
@@ -194,6 +197,15 @@ BACK_PORT=9000 FRONT_PORT=5174 pnpm dev:admin   # the proxy follows 9000
   declares a port.
 - The shell wins over every file, for one run. An empty value counts as
   absent.
+- The `--port` of the command line wins over the shell and over the files:
+  the declaration that it displaces is reported with its origin and the
+  value that decided, so a developer that declared a port knows that the
+  command line won. An option that agrees with the declaration displaces
+  nothing, and the declaration keeps the origin of the port.
+- The option lives in the command of its own server, so the other side
+  cannot see it: it learns the port through the publication of the runtime
+  channel. That is why the variables of the shell remain the way to move
+  both sides at once.
 - The proxy of the dev server targets the resolved port of the API, and it
   recomputes that target on every request: the API publishes the port it
   really took, so the SPA follows it even when it started later. An explicit

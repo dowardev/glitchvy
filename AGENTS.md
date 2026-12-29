@@ -27,8 +27,8 @@ The chains, from the strongest source to the weakest:
 
 | Side | Chain |
 |---|---|
-| Frontend | `FRONT_PORT` (shell) → `FRONT_PORT` of `front/.env.<mode>` → `8100` |
-| Backend | `BACK_PORT` (shell) → `SERVER_PORT` (exported) → `SERVER_PORT` of `back/.env.<mode>` → `SERVER_PORT` of `back/.env` → `8000` |
+| Frontend | `--port` (command line) → `FRONT_PORT` (shell) → `FRONT_PORT` of `front/.env.<mode>` → `8100` |
+| Backend | `--port` (command line) → `BACK_PORT` (shell) → `SERVER_PORT` (exported) → `SERVER_PORT` of `back/.env.<mode>` → `SERVER_PORT` of `back/.env` → `8000` |
 
 The rules that come with them:
 
@@ -50,6 +50,10 @@ The rules that come with them:
   of the last resort.
 - An invalid value (not a number between 1 and 65535) decides nothing: the
   next source of the chain decides and the invalid declaration is reported.
+- The option of the command line wins over every declaration, and the
+  declaration that it displaces is reported with the origin and the value
+  that decided: a developer that declared a port has to know that the
+  command line won.
 - The proxy of the dev server targets the resolved backend port, and it
   recomputes that target on every request: the API can publish its port
   while the SPA is already running. An explicit `VITE_GLITCHVY_PROXY_TARGET`
@@ -138,15 +142,29 @@ error when it could not signal a server, so an automated run can retry.
 
 ```bash
 BACK_PORT=9000 pnpm dev:back          # the API on 9000
-FRONT_PORT=5174 pnpm dev:admin        # the SPA on 5174
-BACK_PORT=9000 FRONT_PORT=5174 pnpm dev:admin   # the proxy follows 9000
+FRONT_PORT=8101 pnpm dev:admin        # the SPA on 8101
+BACK_PORT=9000 FRONT_PORT=8101 pnpm dev:admin   # the proxy follows 9000
 ```
 
-A `--port` of the command line (`artisan serve --port=9000`, `pnpm dev
---port=5174`) lives in the command of that server: the other side of the
-monorepo learns it through the publication of the runtime channel. The dev
-server reports it and names the variable to export instead, for the runs
-that cannot rely on the publication.
+The `--port` of the command line is the strongest source of the chain: it
+wins over a variable of the shell and over a file of the mode, and the
+declaration that it displaces is reported, never applied silently. An
+option that agrees with the declaration displaces nothing, and the
+declaration keeps the origin of the port.
+
+A `--port` lives in the command of its own server, so the other side of
+the monorepo cannot see it: it learns it through the publication of the
+runtime channel. That is why a variable of the shell remains the way to
+move both sides at once: `BACK_PORT=9000 pnpm dev:admin` keeps the proxy
+of the dev server on the port of the API, even when the API runs with an
+option of its own.
+
+`ionic serve` injects a `--port` of its own (it takes the first free port
+from 8100), so the option wins there too: the report names the port that
+the dev server really took and the declaration that the option displaced.
+To choose the port explicitly, use the option of Ionic (`ionic serve
+--port=9001`) or the variable of the model with the command of the
+repository (`FRONT_PORT=9001 pnpm dev:admin`).
 
 ## The verification chain
 

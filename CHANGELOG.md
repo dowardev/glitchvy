@@ -26,6 +26,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The `--port` of the command line is the strongest source of the model of the ports: it wins over the shell and over the files, and the declaration that it displaces is reported with its origin and the value that decided. The dev server listens on the port that the model resolved, so the report, the proxy and the allowlists of the API agree with the process. Detail: `back/CHANGELOG.md` and `front/CHANGELOG.md`.
 - The default ports of the development are 8100 for the frontend (the port of Ionic, the framework the SPA is built with) and 8000 for the API (the default of Laravel). Detail: `back/CHANGELOG.md` and `front/CHANGELOG.md`.
 - The allowlists of the API (CORS and Sanctum) name the origin the SPA really serves, so a run that moves the frontend does not have to move them by hand. Detail: `back/CHANGELOG.md`.
 - The admin session lives in an httpOnly cookie instead of a token kept in `localStorage`, and the SPA restores it when it boots. Detail: `front/CHANGELOG.md`.

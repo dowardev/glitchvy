@@ -75,6 +75,13 @@ overrides it for one run:
 BACK_PORT=9000 php artisan serve   # → http://localhost:9000
 ```
 
+The `--port` of the command line wins over the shell and over the file, and
+the declaration that it displaces is reported:
+
+```bash
+php artisan serve --port=9001   # → http://localhost:9001
+```
+
 `BACK_PORT` is mapped to the `SERVER_PORT` that `artisan serve` reads. The
 port of the SPA (`FRONT_PORT`, in `front/.env.development`) and the port of
 the API share one model, so the allowlists of the API name the origin the

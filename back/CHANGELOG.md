@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The `--port` of the command line wins over the shell and over the files, and the declaration that it displaces is reported with its origin and the value that decided: a developer that declared a port knows that the command line won. An option that agrees with the declaration displaces nothing, and the declaration keeps the origin of the port. An invalid option decides nothing, and it is reported.
 - The origin of the SPA that the API falls back to is the default of the frontend: `http://localhost:8100`, the port of Ionic. A loopback `FRONTEND_URL` keeps its scheme and its host and takes the resolved frontend port, so the allowlists of the API name the origin that the SPA really serves.
 
 ### Fixed
