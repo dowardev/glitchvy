@@ -78,6 +78,7 @@ The rules that come with them:
 | The channel of the runtime | `front/config/devRuntime.ts`, `back/bootstrap/env-runtime.php` |
 | The allowlist that follows the dev server | `back/app/Http/Middleware/RefreshDevRuntimeOrigins.php` |
 | The dev server (port, `strictPort`, proxy) | `front/vite.config.ts` |
+| The hook of the Ionic CLI | `front/config/ionicServeBefore.ts`, `front/scripts/ionic-serve-before.js` |
 | The ports as the shell reads them | `front/scripts/dev-ports.ts` (JSON on stdout) |
 | The stop script | `scripts/dev-stop.sh` |
 | The captures of the runtime channel | `back/tests/fixtures/runtime-channel/` (read by the SPA through `front/tests/runtimeCaptures.ts`) |
@@ -161,9 +162,18 @@ move both sides at once: `BACK_PORT=9000 pnpm dev:admin` keeps the proxy
 of the dev server on the port of the API, even when the API runs with an
 option of its own.
 
-`ionic serve` injects a `--port` of its own (it takes the first free port
-from 8100), so the option wins there too: the report names the port that
-the dev server really took and the declaration that the option displaced.
+The Ionic CLI does not read the env files of the project: it always hands a
+`--port` of its own to Vite (it takes the first free port from 8100), so a
+direct `ionic serve` would ignore the env file of the mode. The hook
+`serve:before` of `front/ionic.config.json` fixes that: it runs inside the
+process of the CLI, before the CLI computes the port of the dev server, and
+it gives the CLI the port of the model. A direct `ionic serve` therefore
+obeys the same precedence as `pnpm dev:admin`: the option of the command
+line wins, then the shell, then the env file of the mode, then the default
+of Ionic. The port that the model names has to be free, because the dev
+server never moves to another port silently (`strictPort: true` in
+`front/vite.config.ts`): the hook fails with a clear message when the port
+is taken.
 To choose the port explicitly, use the option of Ionic (`ionic serve
 --port=9001`) or the variable of the model with the command of the
 repository (`FRONT_PORT=9001 pnpm dev:admin`).

@@ -50,12 +50,14 @@ The dev server publishes the port it really took in `.dev-runtime/` (ignored
 by git), so the API can name that origin in its allowlists even when the port
 came from a `--port` of the command.
 
-The Ionic CLI (`ionic s`) starts the server with a `--port` of its own: it
-takes the first free port from 8100 and injects it in the command of Vite.
-That option wins over the variables of the shell and over the file of the
-mode, so the report names the port that the dev server really took and the
-declaration that the option displaced. The dev server publishes that port in
-`.dev-runtime/` (ignored by git), so the API can name that origin in its
+The Ionic CLI (`ionic s`) does not read the env files of the project: it
+starts the server with a `--port` of its own (the first free port from
+8100) and injects it in the command of Vite. The hook `serve:before` of
+`ionic.config.json` gives the CLI the port of the model before that, so a
+direct `ionic serve` obeys the same precedence as `pnpm dev:admin`: the
+option of the command line wins, then the shell, then the file of the mode,
+then the default of Ionic. The dev server publishes the port it really took
+in `.dev-runtime/` (ignored by git), so the API can name that origin in its
 allowlists.
 
 ### Environment Variables
@@ -227,10 +229,12 @@ model of ports:
 
 - `pnpm dev` uses the port of the model: the option of the command line,
   then the file of the mode, with the shell overriding it.
-- `ionic serve` injects a `--port` of its own (it takes the first free
-  port from 8100), and that option wins over the shell and over the file of
-  the mode: the report names the port that the dev server really took and
-  the declaration that the option displaced.
+- `ionic serve` uses the port of the model too: the hook `serve:before` gives
+  the CLI that port before the CLI computes its own, so the precedence is
+  the same (the option of the command line, then the shell, then the file
+  of the mode, then the default of Ionic). The port that the model names
+  has to be free: the dev server never moves to another port silently, so
+  the hook fails with a clear message when the port is taken.
 
 To choose the port explicitly under Ionic, use its own option
 (`ionic serve --port=9001`). To move the API and the SPA at once, use the

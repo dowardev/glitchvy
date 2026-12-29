@@ -132,11 +132,10 @@ pnpm dev   # → http://localhost:8100
 ```
 
 `ionic serve` works as well, and it takes the same port: it needs the Ionic
-CLI (`npm install -g @ionic/cli`), and 8100 is the port of the Ionic CLI.
-The Ionic CLI injects a `--port` of its own (the first free port from 8100),
-and that option wins over the shell and over the file of the mode: the
-report names the port that the dev server really took and the declaration
-that the option displaced.
+CLI (`npm install -g @ionic/cli`). The hook `serve:before` of the project
+gives the CLI the port of the model, so a direct `ionic serve` obeys the
+same precedence as `pnpm dev:admin`: the option of the command line wins,
+then the shell, then the env file of the mode, then the default of Ionic.
 
 `VITE_GLITCHVY_API_URL` defaults to `/api` (proxied to Laravel in dev). The
 target of the proxy follows the resolved port of the API, so it never points
