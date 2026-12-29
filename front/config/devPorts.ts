@@ -266,7 +266,9 @@ export function resolveFrontPort(params: {
 
   if (Number(option) === model.port && declared !== null) {
     // The option agrees with the declaration: it displaces nothing, and
-    // the declaration keeps the origin of the port.
+    // the declaration keeps the origin of the port. The equality with the
+    // port alone is not enough: an option that only equals the default
+    // declares nothing, so it names itself as the origin.
     return {
       resolution: {
         port: model.port,
