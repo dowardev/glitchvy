@@ -201,7 +201,9 @@ BACK_PORT=9000 FRONT_PORT=8101 pnpm dev:admin   # the proxy follows 9000
   the declaration that it displaces is reported with its origin and the
   value that decided, so a developer that declared a port knows that the
   command line won. An option that agrees with the declaration displaces
-  nothing, and the declaration keeps the origin of the port.
+  nothing, and the declaration keeps the origin of the port. When nothing
+  is declared, the option decides alone and the origin of the port is the
+  option of the command line.
 - The option lives in the command of its own server, so the other side
   cannot see it: it learns the port through the publication of the runtime
   channel. That is why the variables of the shell remain the way to move

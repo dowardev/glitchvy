@@ -22,6 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The report of the port of the API named the default as the origin of the port when the `--port` of the command line decided it alone, because the default holds the same number. The origin of the port is the option of the command line now, so the report names the source that really decided it.
 - The captures of the channel (`back/tests/fixtures/runtime-channel/`) are the payloads that the writer of the backend produces, and a test pins their shape against it (the same fields, with the same types; the order of the fields is not part of the protocol), so the tests of the frontend read the publication of the backend without writing a second implementation of its protocol. The captures live in the package of the writer, because the writer owns the protocol of the file.
 - The server had two implementations of the same lookup of a variable of the shell (the resolver of the ports and the channel of the runtime), so a correction to its semantics had to be made twice and the two could drift apart. There is one helper now (`back/bootstrap/env-shell.php`), and the resolver of the mode uses it too. The PHPDoc of the resolver of the ports also described a shape of candidatos without `label`, while the code reads it: the shape now says what the code accepts.
 - The deploy pipeline installed an empty or bogus private key as the ssh identity and the job died later with an opaque key error. It refuses an empty or invalid private key now, with an explicit message.

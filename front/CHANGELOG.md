@@ -37,6 +37,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The report of the port of the frontend named the default of Ionic as the origin of the port when the `--port` of the command line decided it alone, because the default holds the same number. The origin of the port is the option of the command line now, so the report names the source that really decided it.
 - The template of the mode of the frontend named the default of the frontend the default of Vite, when the default is the port of Ionic. It names the origin of the default correctly now, and a test pins the template to the port that the model falls back to.
 - The frontend defined a second writer of the publication of the backend, without a production consumer, so the protocol of the file could drift between two implementations of it. The frontend only reads that publication now: the server owns the writer.
 - The tests of the SPA wrote the publication of the backend by hand, so the frontend kept a second implementation of the protocol of that file even after the second writer left the production code. The tests read the captures of the writer of the backend now (`back/tests/fixtures/runtime-channel/`), and a test of the backend pins the shape of those captures against that writer, so a capture cannot drift away from the publication it stands for.

@@ -40,6 +40,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The report of the port names the option of the command line as the origin of the port when that option decides it alone, instead of the default that happens to hold the same number. Detail: `back/CHANGELOG.md` and `front/CHANGELOG.md`.
 - The demo data can no longer take over the data of an ordinary project: the demo projects carry a marker of their own, the adoption of the projects of the versions before that marker is the explicit act of the operator, and a named project that does not own the whole dataset of the demo is refused without touching its data. Detail: `back/CHANGELOG.md`.
 - The grouping survives concurrency and interruptions: the counters of an issue and the events it holds are written in one transaction, the level of an issue only goes up, and the metadata of the latest event has a single writer. Detail: `back/CHANGELOG.md`.
 - The ingest tells the truth about the conflicts: an event id that belongs to another project answers `409` instead of `404`, the backfill repairs only the project it was asked about, its dry run writes nothing, and the events that already existed are grouped with an idempotent command. Detail: `back/CHANGELOG.md`.

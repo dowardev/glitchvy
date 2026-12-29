@@ -150,7 +150,9 @@ The `--port` of the command line is the strongest source of the chain: it
 wins over a variable of the shell and over a file of the mode, and the
 declaration that it displaces is reported, never applied silently. An
 option that agrees with the declaration displaces nothing, and the
-declaration keeps the origin of the port.
+declaration keeps the origin of the port. When nothing is declared, the
+option decides alone and the origin of the port is the option of the
+command line.
 
 A `--port` lives in the command of its own server, so the other side of
 the monorepo cannot see it: it learns it through the publication of the
