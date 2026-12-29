@@ -1,5 +1,8 @@
 {
   "name": "glitchvy-admin",
   "integrations": {},
-  "type": "vue-vite"
+  "type": "vue-vite",
+  "hooks": {
+    "serve:before": ["scripts/ionic-serve-before.js"]
+  }
 }
