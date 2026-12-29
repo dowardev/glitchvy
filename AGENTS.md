@@ -173,7 +173,14 @@ line wins, then the shell, then the env file of the mode, then the default
 of Ionic. The port that the model names has to be free, because the dev
 server never moves to another port silently (`strictPort: true` in
 `front/vite.config.ts`): the hook fails with a clear message when the port
-is taken.
+is taken, on every source of the model (the option of the command line
+included), because the Ionic CLI takes the first free port from the one it
+holds. The check binds the same address that the dev server uses, and it
+tells a port that another process holds from a port that this user cannot
+bind. A port that another process takes between the check and the bind of
+the CLI can still move the dev server: the publication of the runtime
+channel (`.dev-runtime/frontend.json`) names the port that the dev server
+really took.
 To choose the port explicitly, use the option of Ionic (`ionic serve
 --port=9001`) or the variable of the model with the command of the
 repository (`FRONT_PORT=9001 pnpm dev:admin`).

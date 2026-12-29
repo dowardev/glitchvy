@@ -7,6 +7,7 @@ import {
   ionicPortDecision,
   ionicPortReport,
   isPortAvailable,
+  probePort,
   serveBefore,
 } from '../config/ionicServeBefore'
 
@@ -124,7 +125,7 @@ describe('the port of the Ionic CLI', () => {
 
     await serveBefore(
       { serve, argv: ['ionic', 'serve'], env: {} },
-      { modeFile, isPortAvailable: async () => true },
+      { modeFile, probePort: async () => 'free' },
     )
 
     expect(serve.port).toBe(8300)
@@ -136,7 +137,7 @@ describe('the port of the Ionic CLI', () => {
 
     await serveBefore(
       { serve, argv: ['ionic', 'serve', '--port=8400'], env: {} },
-      { modeFile, isPortAvailable: async () => true },
+      { modeFile, probePort: async () => 'free' },
     )
 
     expect(serve.port).toBe(8400)
@@ -149,21 +150,71 @@ describe('the port of the Ionic CLI', () => {
     await expect(
       serveBefore(
         { serve, argv: ['ionic', 'serve'], env: {} },
-        { modeFile, isPortAvailable: async () => false },
+        { modeFile, probePort: async () => 'in-use' },
       ),
     ).rejects.toThrow(/8300/)
+  })
+
+  it('refuses to start when the port of the command line is taken', async () => {
+    writeFileSync(modeFile, 'FRONT_PORT=8300\n')
+    const serve = { port: 8400 }
+
+    await expect(
+      serveBefore(
+        { serve, argv: ['ionic', 'serve', '--port=8400'], env: {} },
+        { modeFile, probePort: async () => 'in-use' },
+      ),
+    ).rejects.toThrow(/8400/)
+  })
+
+  it('names the option of the command line when its port is taken', async () => {
+    writeFileSync(modeFile, 'FRONT_PORT=8300\n')
+    const serve = { port: 8400 }
+
+    await expect(
+      serveBefore(
+        { serve, argv: ['ionic', 'serve', '--port=8400'], env: {} },
+        { modeFile, probePort: async () => 'in-use' },
+      ),
+    ).rejects.toThrow(/--port option of the command line/)
+  })
+
+  it('names the privileges when the port cannot be bound by this user', async () => {
+    writeFileSync(modeFile, 'FRONT_PORT=8300\n')
+    const serve = { port: 8100 }
+
+    await expect(
+      serveBefore(
+        { serve, argv: ['ionic', 'serve'], env: {} },
+        { modeFile, probePort: async () => 'not-permitted' },
+      ),
+    ).rejects.toThrow(/elevated privileges/)
   })
 
   it('knows that a port is taken', async () => {
     const { createServer } = await import('node:net')
     const server = createServer()
 
-    await new Promise<void>((resolve) => server.listen(0, resolve))
+    await new Promise<void>((resolve) => server.listen(0, 'localhost', resolve))
     const address = server.address()
     const port = typeof address === 'object' && address !== null ? address.port : 0
 
+    expect(await probePort(port)).toBe('in-use')
     expect(await isPortAvailable(port)).toBe(false)
 
     await new Promise<void>((resolve) => server.close(() => resolve()))
+  })
+
+  it('knows that a free port is free', async () => {
+    const { createServer } = await import('node:net')
+    const server = createServer()
+
+    await new Promise<void>((resolve) => server.listen(0, 'localhost', resolve))
+    const address = server.address()
+    const port = typeof address === 'object' && address !== null ? address.port : 0
+
+    await new Promise<void>((resolve) => server.close(() => resolve()))
+
+    expect(await probePort(port)).toBe('free')
   })
 })

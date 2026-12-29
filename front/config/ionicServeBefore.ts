@@ -106,19 +106,43 @@ export function ionicPortReport(decision: IonicPortDecision): string[] {
 }
 
 /**
- * Whether a port can be bound right now.
+ * The result of the check of a port.
+ *
+ * - `free`: the port can be bound right now.
+ * - `in-use`: another process holds it.
+ * - `not-permitted`: this user cannot bind it (a privileged port).
  */
-export function isPortAvailable(port: number): Promise<boolean> {
+export type PortProbe = 'free' | 'in-use' | 'not-permitted'
+
+/**
+ * Whether a port can be bound right now.
+ *
+ * The check binds the address that the dev server of this repository uses
+ * (`localhost`), so it sees the same conflicts that the dev server would
+ * see, and it tells apart a port that another process holds from a port
+ * that this user cannot bind.
+ */
+export function probePort(port: number, host = 'localhost'): Promise<PortProbe> {
   return new Promise((resolve) => {
     const server = createServer()
 
-    server.once('error', () => resolve(false))
+    server.once('error', (error: NodeJS.ErrnoException) => {
+      server.close()
+      resolve(error.code === 'EACCES' ? 'not-permitted' : 'in-use')
+    })
     server.once('listening', () => {
-      server.close(() => resolve(true))
+      server.close(() => resolve('free'))
     })
 
-    server.listen(port)
+    server.listen({ port, host })
   })
+}
+
+/**
+ * Whether a port can be bound right now.
+ */
+export async function isPortAvailable(port: number): Promise<boolean> {
+  return (await probePort(port)) === 'free'
 }
 
 /**
@@ -141,7 +165,28 @@ export interface ServeBeforeContext {
  */
 export interface ServeBeforeParams {
   modeFile?: string
-  isPortAvailable?: (port: number) => Promise<boolean>
+  probePort?: (port: number) => Promise<PortProbe>
+}
+
+/**
+ * The message that names why the run cannot start.
+ */
+function portUnavailableMessage(decision: IonicPortDecision, probe: PortProbe): string {
+  const named =
+    decision.source === 'option'
+      ? `the port ${decision.port} of the frontend, named by the --port option of the command line,`
+      : `the port ${decision.port} of the frontend`
+
+  if (probe === 'not-permitted') {
+    return `${named} cannot be bound by this user: it needs elevated privileges.`
+  }
+
+  const remedy =
+    decision.source === 'option'
+      ? `Stop the server that holds it (pnpm dev:stop) or start this one on another port with --port=<port>.`
+      : `Stop the server that holds it (pnpm dev:stop) or start this one on another port with FRONT_PORT=<port>.`
+
+  return `${named} is already in use. ${remedy}`
 }
 
 /**
@@ -175,18 +220,19 @@ export async function serveBefore(
     console.log(line)
   }
 
-  if (!decision.applied) {
-    return
+  // The check runs for every port that the model names, including the one
+  // that the command line names: the CLI takes the first free port from
+  // the one it holds, so a run on a port that nobody declared would leave
+  // the backend proxying a port that never started.
+  const probe = params.probePort ?? probePort
+  const availability = await probe(decision.port)
+
+  if (availability !== 'free') {
+    throw new Error(portUnavailableMessage(decision, availability))
   }
 
-  const available = params.isPortAvailable ?? isPortAvailable
-
-  if (!(await available(decision.port))) {
-    throw new Error(
-      `the port ${decision.port} of the frontend is already in use. ` +
-        `Stop the server that holds it (pnpm dev:stop) or start this one on another port ` +
-        `with FRONT_PORT=<port>.`,
-    )
+  if (!decision.applied) {
+    return
   }
 
   serve.port = decision.port
