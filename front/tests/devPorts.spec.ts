@@ -163,11 +163,88 @@ describe('the ports of the development', () => {
     expect(ignored[0]?.file).toBe('front/.env.development')
   })
 
-  it('reports the option of the command line that the backend cannot see', () => {
+  it('lets the option of the command line win over the shell', () => {
+    const resolved = resolve({ FRONT_PORT: '9000' }, ['vite', '--port=8105'])
+
+    expect(resolved.front.resolution.port).toBe(8105)
+    expect(resolved.front.resolution.source).toBe('option')
+    expect(resolved.front.resolution.origin).toBe('the --port option of the command line')
+  })
+
+  it('lets the option of the command line win over the file of the mode', () => {
+    writeEnv(frontDir, '.env.development', 'FRONT_PORT=5174\n')
+
     const resolved = resolve({}, ['vite', '--port=8105'])
 
-    expect(resolved.notices).toHaveLength(1)
-    expect(resolved.notices[0]).toContain('FRONT_PORT=8105')
+    expect(resolved.front.resolution.port).toBe(8105)
+    expect(resolved.front.resolution.source).toBe('option')
+  })
+
+  it('reports the declaration that the option of the command line displaces', () => {
+    const resolved = resolve({ FRONT_PORT: '9000' }, ['vite', '--port=8105'])
+
+    const displaced = resolved.front.rejected
+
+    expect(displaced).toHaveLength(1)
+    expect(displaced[0]?.name).toBe('FRONT_PORT')
+    expect(displaced[0]?.value).toBe('9000')
+    expect(displaced[0]?.file).toBe('the shell')
+    expect(displaced[0]?.reason).toBe(
+      'the --port option of the command line (8105) decides the port',
+    )
+  })
+
+  it('reports the file of the mode that the option of the command line displaces', () => {
+    writeEnv(frontDir, '.env.development', 'FRONT_PORT=5174\n')
+
+    const resolved = resolve({}, ['vite', '--port=8105'])
+
+    expect(resolved.front.rejected[0]?.file).toBe('front/.env.development')
+    expect(resolved.front.rejected[0]?.value).toBe('5174')
+  })
+
+  it('lets an invalid option of the command line decide nothing', () => {
+    const resolved = resolve({ FRONT_PORT: '9000' }, ['vite', '--port=not-a-port'])
+
+    expect(resolved.front.resolution.port).toBe(9000)
+    expect(resolved.front.resolution.source).toBe('shell')
+    expect(resolved.front.rejected[0]?.name).toBe('--port')
+    expect(resolved.front.rejected[0]?.file).toBe('the command line')
+    expect(resolved.front.rejected[0]?.reason).toBe('it is not a port')
+  })
+
+  it('displaces no declaration when the option agrees with it', () => {
+    const resolved = resolve({ FRONT_PORT: '9000' }, ['vite', '--port=9000'])
+
+    expect(resolved.front.resolution.port).toBe(9000)
+    expect(resolved.front.resolution.source).toBe('shell')
+    expect(resolved.front.rejected).toHaveLength(0)
+  })
+
+  it('reports the option of the command line and the declaration it displaces', () => {
+    const resolved = resolve({ FRONT_PORT: '9000' }, ['vite', '--port=8105'])
+    const lines = portReport({
+      front: resolved.front,
+      back: resolved.back,
+      proxy: resolved.proxy,
+      ignored: resolved.ignored,
+    })
+
+    expect(
+      lines.some((line) => line.includes('the frontend port is 8105')),
+    ).toBe(true)
+    expect(
+      lines.some((line) =>
+        line.includes('origin: the --port option of the command line'),
+      ),
+    ).toBe(true)
+    expect(
+      lines.some((line) =>
+        line.includes(
+          'the declaration of FRONT_PORT in the shell ("9000") is ignored: the --port option of the command line (8105) decides the port.',
+        ),
+      ),
+    ).toBe(true)
   })
 
   it('reports the ports, their origins and the ignored declarations', () => {
@@ -180,7 +257,6 @@ describe('the ports of the development', () => {
       back: resolved.back,
       proxy: resolved.proxy,
       ignored: resolved.ignored,
-      notices: resolved.notices,
     })
 
     expect(lines.some((line) => line.includes('the frontend port is 8100'))).toBe(true)

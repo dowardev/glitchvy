@@ -134,7 +134,7 @@ export default defineConfig(({ mode }) => {
     shell: process.env,
   })
 
-  const { front, back, proxy, ignored, notices } = resolveDevPorts({
+  const { front, back, proxy, ignored } = resolveDevPorts({
     repoRoot,
     frontDir: __dirname,
     backDir,
@@ -175,7 +175,7 @@ export default defineConfig(({ mode }) => {
   }
 
   if (!process.env.VITEST) {
-    for (const line of portReport({ front, back, proxy, ignored, notices })) {
+    for (const line of portReport({ front, back, proxy, ignored })) {
       console.log(line)
     }
   }
@@ -192,9 +192,10 @@ export default defineConfig(({ mode }) => {
       },
     },
     server: {
-      // The port of the dev server comes from the resolver: the env file
-      // of the mode decides it, the shell overrides it for one run, and
-      // the default of Ionic (8100) is the fallback.
+      // The port of the dev server comes from the resolver: the option of
+      // the command line wins over every declaration, the env file of the
+      // mode decides it, the shell overrides it for one run, and the
+      // default of Ionic (8100) is the fallback.
       port: front.resolution.port,
       // An occupied port fails loudly instead of silently moving to the
       // next one: the port of the file is a decision, not a suggestion.

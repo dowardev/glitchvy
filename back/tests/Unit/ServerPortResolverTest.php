@@ -141,6 +141,67 @@ class ServerPortResolverTest extends TestCase
         $this->assertStringContainsString('BACK_PORT=8005', $resolution['notices'][0]);
     }
 
+    public function test_the_option_of_the_command_line_displaces_the_declaration_of_the_file(): void
+    {
+        $this->writeEnv('back', '.env.development', "SERVER_PORT=4000\n");
+
+        $resolution = $this->backendPort(['artisan', 'serve', '--port=8005']);
+
+        $this->assertSame(8005, $resolution['port']);
+        $this->assertSame('option', $resolution['source']);
+
+        // The declaration that the option displaces is reported: the
+        // option lives in the command of the server only, so a developer
+        // that declared a port has to know that it did not decide.
+        $this->assertCount(1, $resolution['rejected']);
+        $this->assertSame('SERVER_PORT', $resolution['rejected'][0]['name']);
+        $this->assertSame('4000', $resolution['rejected'][0]['value']);
+        $this->assertStringContainsString(
+            'the --port option of the command line (8005) decides the port',
+            $resolution['rejected'][0]['reason'],
+        );
+    }
+
+    public function test_the_option_of_the_command_line_displaces_the_declaration_of_the_shell(): void
+    {
+        putenv('BACK_PORT=4300');
+
+        $resolution = $this->backendPort(['artisan', 'serve', '--port=8005']);
+
+        $this->assertSame(8005, $resolution['port']);
+        $this->assertCount(1, $resolution['rejected']);
+        $this->assertSame('BACK_PORT', $resolution['rejected'][0]['name']);
+        $this->assertSame('4300', $resolution['rejected'][0]['value']);
+        $this->assertSame('the shell', $resolution['rejected'][0]['file']);
+    }
+
+    public function test_an_invalid_option_of_the_command_line_decides_nothing(): void
+    {
+        putenv('BACK_PORT=4300');
+
+        $resolution = $this->backendPort(['artisan', 'serve', '--port=not-a-port']);
+
+        $this->assertSame(4300, $resolution['port']);
+        $this->assertSame('shell', $resolution['source']);
+
+        // The invalid option is reported: it did not decide the port, and
+        // a developer that wrote it has to know that.
+        $this->assertCount(1, $resolution['rejected']);
+        $this->assertSame('--port', $resolution['rejected'][0]['name']);
+        $this->assertSame('the command line', $resolution['rejected'][0]['file']);
+        $this->assertSame('it is not a port', $resolution['rejected'][0]['reason']);
+    }
+
+    public function test_the_option_that_agrees_with_the_declaration_displaces_nothing(): void
+    {
+        putenv('BACK_PORT=8005');
+
+        $resolution = $this->backendPort(['artisan', 'serve', '--port=8005']);
+
+        $this->assertSame(8005, $resolution['port']);
+        $this->assertSame([], $resolution['rejected']);
+    }
+
     public function test_the_command_is_recognized_after_the_global_options(): void
     {
         // The command is looked for semantically, not by its position.

@@ -103,11 +103,15 @@ if (! function_exists('glitchvy_env_port_valid')) {
 
     /**
      * The resolution of a port: the port, the source that decided it, the
-     * origin that the report names, and the declarations that were
-     * rejected on the way.
+     * origin that the report names, the declarations that were rejected on
+     * the way, and the declaration that decided the port.
+     *
+     * The declaration that decided the port is what the option of the
+     * command line displaces when it wins: the report has to name it, so a
+     * developer that declared a port knows that the command line won.
      *
      * @param  array<int, array{name: string, value: string|null, source: string, origin: string, label?: string}>  $candidates
-     * @return array{port: int, source: string, origin: string, rejected: array<int, array{name: string, value: string, file: string, reason: string}>}
+     * @return array{port: int, source: string, origin: string, rejected: array<int, array{name: string, value: string, file: string, reason: string}>, declared: array{name: string, value: string, file: string}|null}
      */
     function glitchvy_env_resolve_port(array $candidates, int $default, string $defaultOrigin): array
     {
@@ -126,6 +130,11 @@ if (! function_exists('glitchvy_env_port_valid')) {
                     'source' => $candidate['source'],
                     'origin' => $candidate['origin'],
                     'rejected' => $rejected,
+                    'declared' => [
+                        'name' => $candidate['name'],
+                        'value' => $value,
+                        'file' => $candidate['label'] ?? $candidate['origin'],
+                    ],
                 ];
             }
 
@@ -142,6 +151,7 @@ if (! function_exists('glitchvy_env_port_valid')) {
             'source' => 'default',
             'origin' => $defaultOrigin,
             'rejected' => $rejected,
+            'declared' => null,
         ];
     }
 
@@ -211,14 +221,33 @@ if (! function_exists('glitchvy_env_port_valid')) {
 
         if ($option !== null) {
             if (glitchvy_env_port_valid($option)) {
-                $resolution = [
-                    'port' => (int) $option,
-                    'source' => 'option',
-                    'origin' => 'the --port option of the command line',
-                    'rejected' => $model['rejected'],
-                ];
+                if ($model['port'] === (int) $option) {
+                    // The option agrees with the declaration: it displaces
+                    // nothing, and the declaration keeps the origin of the
+                    // port.
+                    $resolution = $model;
+                } else {
+                    $resolution = [
+                        'port' => (int) $option,
+                        'source' => 'option',
+                        'origin' => 'the --port option of the command line',
+                        'rejected' => $model['rejected'],
+                        'declared' => null,
+                    ];
 
-                if ($model['port'] !== (int) $option) {
+                    if ($model['declared'] !== null) {
+                        // The declaration that the option displaces is
+                        // reported: the option lives in the command of this
+                        // server only, so a developer that declared a port
+                        // has to know that the command line won.
+                        $resolution['rejected'][] = [
+                            'name' => $model['declared']['name'],
+                            'value' => $model['declared']['value'],
+                            'file' => $model['declared']['file'],
+                            'reason' => 'the --port option of the command line ('.$option.') decides the port',
+                        ];
+                    }
+
                     // The option of the command line lives in the command
                     // of this server only: the frontend cannot see it, so
                     // the proxy of the dev server would keep the port of
@@ -229,7 +258,9 @@ if (! function_exists('glitchvy_env_port_valid')) {
                     $notices[] = 'the --port option of the command line ('.$option.') decides the port of the server: the dev server follows the port that this server publishes, and BACK_PORT='.$option.' keeps the proxy of the dev server on the same port when the publication is not there.';
                 }
             } else {
-                $model['rejected'][] = [
+                // An invalid option decides nothing: the model decides the
+                // port, and the invalid option is reported.
+                $resolution['rejected'][] = [
                     'name' => '--port',
                     'value' => $option,
                     'file' => 'the command line',

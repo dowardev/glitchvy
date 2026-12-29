@@ -9,14 +9,20 @@
  *
  * The chains, from the strongest source to the weakest:
  *
- *   Frontend: FRONT_PORT (shell) > the env file of the mode > 8100.
- *   Backend:  BACK_PORT (shell) > SERVER_PORT (exported) > the env file of
- *             the mode > the generic env file > 8000.
+ *   Frontend: the --port option of the command line > FRONT_PORT (shell)
+ *             > the env file of the mode > 8100.
+ *   Backend:  the --port option of the command line > BACK_PORT (shell) >
+ *             SERVER_PORT (exported) > the env file of the mode > the
+ *             generic env file > 8000.
  *
- * The backend also honors an explicit `--port` of `artisan serve`: that one
- * lives in the command line of the server, so the tooling that runs beside
- * it cannot see it. A run that needs the proxy to follow an explicit
- * `--port` exports `BACK_PORT` (or `SERVER_PORT`) instead.
+ * The option of the command line wins over every declaration: it lives in
+ * the command of the server only, so the declaration that it displaces is
+ * reported, never applied silently. An option that agrees with the
+ * declaration displaces nothing, and the declaration keeps the origin of
+ * the port.
+ *
+ * The backend publishes the port it really uses, so the frontend follows
+ * a backend that runs with an option of its own command line.
  *
  * The generic env file and the local variants never decide the frontend
  * port, and the local variants never decide the backend port: a
@@ -80,6 +86,7 @@ export type PortSource =
   | 'generic-file'
   | 'default'
   | 'published-backend'
+  | 'option'
 
 /**
  * A resolved port: the port, the source that decided it, and the origin
@@ -92,8 +99,9 @@ export interface PortResolution {
 }
 
 /**
- * A declaration that did not decide anything: an invalid value, or a
- * declaration of a file that does not decide the port.
+ * A declaration that did not decide anything: an invalid value, a
+ * declaration of a file that does not decide the port, or a declaration
+ * that the option of the command line displaced.
  */
 export interface RejectedDeclaration {
   name: string
@@ -143,66 +151,148 @@ export function isValidPort(value: string | undefined): boolean {
 }
 
 /**
- * The port of the frontend: the shell, then the env file of the mode, then
- * the default of Ionic.
+ * The port of the frontend: the option of the command line, then the
+ * shell, then the env file of the mode, then the default of Ionic.
+ *
+ * The option of the command line wins over every declaration. It lives in
+ * the command of the dev server only, so the declaration that it
+ * displaces is reported: a developer that declared a port has to know
+ * that the command line won. An option that agrees with the declaration
+ * displaces nothing, and the declaration keeps the origin of the port.
  */
 export function resolveFrontPort(params: {
   shell: Record<string, string | undefined>
   modeFile: string
   defaultPort?: number
+  option?: string
 }): PortResolutionResult {
   const { shell, modeFile } = params
   const rejected: RejectedDeclaration[] = []
 
   const fromShell = shellValue(shell, FRONT_PORT_KEY)
 
+  let declared: {
+    port: number
+    source: PortSource
+    origin: string
+    value: string
+    file: string
+  } | null = null
+
   if (fromShell !== undefined) {
     if (isValidPort(fromShell)) {
-      return {
-        resolution: {
-          port: Number(fromShell),
-          source: 'shell',
-          origin: `${FRONT_PORT_KEY} in the shell`,
-        },
-        rejected,
+      declared = {
+        port: Number(fromShell),
+        source: 'shell',
+        origin: `${FRONT_PORT_KEY} in the shell`,
+        value: fromShell,
+        file: 'the shell',
       }
+    } else {
+      rejected.push({
+        name: FRONT_PORT_KEY,
+        value: fromShell,
+        file: 'the shell',
+        reason: 'it is not a port',
+      })
     }
-
-    rejected.push({
-      name: FRONT_PORT_KEY,
-      value: fromShell,
-      file: 'the shell',
-      reason: 'it is not a port',
-    })
   }
 
-  const declared = readEnvDeclarations({ file: modeFile })[FRONT_PORT_KEY]
+  if (declared === null) {
+    const fromModeFile = readEnvDeclarations({ file: modeFile })[FRONT_PORT_KEY]
 
-  if (declared !== undefined) {
-    if (isValidPort(declared)) {
-      return {
-        resolution: {
-          port: Number(declared),
+    if (fromModeFile !== undefined) {
+      if (isValidPort(fromModeFile)) {
+        declared = {
+          port: Number(fromModeFile),
           source: 'mode-file',
           origin: modeFile,
-        },
-        rejected,
+          value: fromModeFile,
+          file: modeFile,
+        }
+      } else {
+        rejected.push({
+          name: FRONT_PORT_KEY,
+          value: fromModeFile,
+          file: modeFile,
+          reason: 'it is not a port',
+        })
       }
     }
+  }
 
+  const fallbackPort = params.defaultPort ?? DEFAULT_FRONT_PORT
+
+  const model = declared ?? {
+    port: fallbackPort,
+    source: 'default' as PortSource,
+    origin: 'the default of Ionic',
+    value: String(fallbackPort),
+    file: 'the default of Ionic',
+  }
+
+  const option = params.option
+
+  if (option === undefined) {
+    return {
+      resolution: {
+        port: model.port,
+        source: model.source,
+        origin: model.origin,
+      },
+      rejected,
+    }
+  }
+
+  if (!isValidPort(option)) {
+    // An invalid option decides nothing: the next source of the chain
+    // decides, and the invalid option is reported.
+    rejected.push({
+      name: '--port',
+      value: option,
+      file: 'the command line',
+      reason: 'it is not a port',
+    })
+
+    return {
+      resolution: {
+        port: model.port,
+        source: model.source,
+        origin: model.origin,
+      },
+      rejected,
+    }
+  }
+
+  if (Number(option) === model.port) {
+    // The option agrees with the declaration: it displaces nothing, and
+    // the declaration keeps the origin of the port.
+    return {
+      resolution: {
+        port: model.port,
+        source: model.source,
+        origin: model.origin,
+      },
+      rejected,
+    }
+  }
+
+  if (declared !== null) {
+    // The option wins: the declaration that it displaces is reported, so
+    // a developer that declared a port knows that the command line won.
     rejected.push({
       name: FRONT_PORT_KEY,
-      value: declared,
-      file: modeFile,
-      reason: 'it is not a port',
+      value: declared.value,
+      file: declared.file,
+      reason: `the --port option of the command line (${option}) decides the port`,
     })
   }
 
   return {
     resolution: {
-      port: params.defaultPort ?? DEFAULT_FRONT_PORT,
-      source: 'default',
-      origin: 'the default of Ionic',
+      port: Number(option),
+      source: 'option',
+      origin: 'the --port option of the command line',
     },
     rejected,
   }
@@ -315,7 +405,10 @@ export function relativizeDeclarations(
     resolution: result.resolution,
     rejected: result.rejected.map((entry) => ({
       ...entry,
-      file: entry.file === 'the shell' ? entry.file : relative(repoRoot, entry.file),
+      file:
+        entry.file === 'the shell' || entry.file === 'the command line'
+          ? entry.file
+          : relative(repoRoot, entry.file),
     })),
   }
 }
@@ -430,7 +523,6 @@ export function resolveDevPorts(params: {
   back: PortResolutionResult
   proxy: { target: string; source: 'shell' | 'resolved-backend-port'; origin: string }
   ignored: RejectedDeclaration[]
-  notices: string[]
 } {
   const { repoRoot, frontDir, backDir, frontMode, backMode, shell } = params
 
@@ -444,8 +536,13 @@ export function resolveDevPorts(params: {
   const backModeFile = resolvePath(backDir, `.env.${effectiveBackMode}`)
   const backGenericFile = resolvePath(backDir, '.env')
 
+  // The option of the command line of the dev server: it wins over every
+  // declaration of the port, and the declaration that it displaces is
+  // reported by the resolver of the frontend.
+  const cliOption = cliPortOption(params.argv ?? [])
+
   const front = relativizeDeclarations(
-    resolveFrontPort({ shell, modeFile: frontModeFile }),
+    resolveFrontPort({ shell, modeFile: frontModeFile, option: cliOption }),
     repoRoot,
   )
   const backModel = relativizeDeclarations(
@@ -498,21 +595,7 @@ export function resolveDevPorts(params: {
     }),
   ].map((entry) => ({ ...entry, file: relative(repoRoot, entry.file) }))
 
-  const notices: string[] = []
-
-  // The option of the command line moves the dev server. The API reads
-  // the port that the dev server publishes, so the allowlist names it
-  // anyway; the shell names the same port for the runs that cannot rely
-  // on the publication.
-  const cliOption = cliPortOption(params.argv ?? [])
-
-  if (cliOption !== undefined && cliOption !== String(front.resolution.port)) {
-    notices.push(
-      `the --port option of the command line (${cliOption}) moves the dev server: the API reads the port that the dev server publishes, and FRONT_PORT=${cliOption} keeps the allowlist of the API on the same port when the publication is not there.`,
-    )
-  }
-
-  return { front, back, proxy, ignored, notices }
+  return { front, back, proxy, ignored }
 }
 
 /**
@@ -526,7 +609,6 @@ export function portReport(params: {
   back: PortResolutionResult
   proxy: { target: string; source: string; origin: string }
   ignored: RejectedDeclaration[]
-  notices?: string[]
 }): string[] {
   const lines = [
     `frontend-port: the frontend port is ${params.front.resolution.port} (origin: ${params.front.resolution.origin}).`,
@@ -538,10 +620,6 @@ export function portReport(params: {
     lines.push(
       `dev-port: the declaration of ${entry.name} in ${entry.file} ("${entry.value}") is ignored: ${entry.reason}.`,
     )
-  }
-
-  for (const notice of params.notices ?? []) {
-    lines.push(`dev-port: ${notice}`)
   }
 
   return lines

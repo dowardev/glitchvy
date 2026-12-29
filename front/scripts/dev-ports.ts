@@ -17,6 +17,13 @@
  * value) and the declarations that were ignored (a file that never
  * decides the port).
  *
+ * The script does not apply a `--port` of its own command line: the
+ * option of the dev server lives in the command of the dev server, not in
+ * the command of this script. The port that the running dev server really
+ * took arrives through its publication (`frontPublishedPort`), and it can
+ * differ from the port of the model (`frontPort`) when the dev server ran
+ * with an option of its own command line.
+ *
  * A mode that names no file that decides is an error: the script says so
  * on stderr and exits with a non-zero code, instead of resolving another
  * mode.
