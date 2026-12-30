@@ -1,0 +1,164 @@
+# ============================================================
+# glitchvy — daily dependency audit
+#
+# This repository has no Dependabot configuration: no version
+# updates, no security updates, no automatic pull requests. The
+# Dependabot alerts radar is not the detector either, because it
+# only raises advisories for the npm ecosystem once the dependency
+# graph is populated, and it mails nothing here.
+#
+# So the coverage has to come from somewhere. This workflow keeps it
+# in the one place that reaches an inbox: it runs on a schedule
+# instead of on every pull request, it opens nothing, and it fails —
+# which is what makes GitHub send the notification — when a committed
+# lockfile actually carries an advisory, or when an audit cannot
+# complete. A clean run is green and silent.
+#
+# The repository ships two LIVE lockfiles, and the workflow audits
+# both of them: the root pnpm tree (pnpm-lock.yaml) and the backend
+# Composer tree (back/composer.lock).
+#
+# The audits read the committed lockfiles, not the installed trees:
+# `pnpm audit` works straight from pnpm-lock.yaml, and
+# `composer audit --locked` reads composer.lock instead of the
+# installed packages, so the result is exactly what the repository
+# ships.
+#
+# The repository still carries a known advisory backlog that this
+# workflow does not drain. The first runs therefore FAIL: that is the
+# notification, not a broken workflow.
+# ============================================================
+
+name: dependency_audit
+
+on:
+  schedule:
+    # Daily at 06:00. The noise does not depend on the frequency: a clean
+    # run is green and mails nothing, so the cadence only sets how long a
+    # new advisory can sit unnoticed.
+    - cron: '0 6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  audit_dependencies:
+    name: audit_dependencies
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          coverage: none
+          tools: composer:v2
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: '11.3.0'
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      # Each audit keeps its own exit code and writes its own output to the
+      # run summary, so the notification email points at a run that opens
+      # with the table of findings instead of a raw log.
+      #
+      # The two audits must all RUN, so they carry `continue-on-error`
+      # and the job fails at the end: a failing npm audit must not stop
+      # the Composer audit, or the run that notifies would hide half of
+      # the findings.
+      #
+      # The exit code alone does not say WHY an audit failed: pnpm and
+      # Composer both exit non-zero when they find advisories AND when
+      # they cannot reach the registry or the advisory service. So each
+      # audit reads its own JSON report, publishes how many advisories it
+      # found, and the final gate tells a finding from a broken audit.
+
+      - name: Audit the root npm dependencies
+        id: audit_root_pnpm
+        continue-on-error: true
+        run: |
+          set +e
+          pnpm audit --json > npm-audit.json 2>npm-audit.err
+          code=$?
+          set -e
+          count=$(jq -r '(.advisories // {}) | if type == "array" then length elif type == "object" then (to_entries | map(if (.value|type) == "array" then (.value|length) else 1 end) | add // 0) else 0 end' npm-audit.json 2>/dev/null) || count=''
+          {
+            echo '### pnpm-lock.yaml — npm dependencies'
+            echo '```'
+            cat npm-audit.err
+            jq -r '[(.advisories // {}) | .. | objects | select(has("module_name") and has("title"))] | .[] | "**\(.severity)** \(.module_name): \(.title) — fixed in \(.patched_versions)\(if ((.findings // []) | length) > 0 then " (installed: \([(.findings[]? | .version // "?")] | join(", ")))" else "" end)"' npm-audit.json 2>/dev/null || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "exit_code=$code" >> "$GITHUB_OUTPUT"
+          echo "advisory_count=${count:-unknown}" >> "$GITHUB_OUTPUT"
+          echo "status=$(if [ -z "$count" ]; then echo error; elif [ "$count" -gt 0 ]; then echo advisories; elif [ "$code" = 0 ]; then echo clean; else echo error; fi)" >> "$GITHUB_OUTPUT"
+
+      # `--locked` audits the committed lockfile. Without it `composer
+      # audit` reads the INSTALLED packages, and this job runs on a fresh
+      # checkout with no install, so it would never analyse the committed
+      # lockfile.
+      - name: Audit the backend Composer dependencies
+        id: audit_backend_composer
+        continue-on-error: true
+        working-directory: back
+        run: |
+          set +e
+          composer audit --locked --no-interaction --format=json > composer-audit.json 2>composer-audit.err
+          code=$?
+          set -e
+          count=$(jq -r '(.advisories // {}) | if type == "array" then length elif type == "object" then (to_entries | map(if (.value|type) == "array" then (.value|length) else 1 end) | add // 0) else 0 end' composer-audit.json 2>/dev/null) || count=''
+          # Composer exits 0 with an empty report when the advisory source is
+          # switched off, so the source has to be checked. The check fails
+          # closed: the manifest must not turn packagist.org off, and the
+          # resolved configuration must report it as enabled. A configuration
+          # that cannot be read proves nothing, so it counts as disabled.
+          disabled=0
+          if jq -e '(.repositories // {}) | ."packagist.org" == false' composer.json >/dev/null 2>&1; then
+            disabled=1
+          fi
+          if ! composer config repositories --json 2>/dev/null | jq -e 'if type == "object" then (has("packagist.org") and (."packagist.org" != false)) else false end' >/dev/null 2>&1; then
+            disabled=1
+          fi
+          if [ "$disabled" = 1 ]; then
+            count=''
+            echo 'packagist.org is not enabled, so the Composer audit cannot see any advisory.' >> "$GITHUB_STEP_SUMMARY"
+          fi
+          {
+            echo '### back/composer.lock — Composer dependencies'
+            echo '```'
+            cat composer-audit.err
+            jq -r '[(.advisories // {}) | .. | objects | select(has("packageName") and has("title"))] | .[] | "**\(.severity // "unknown")** \(.packageName): \(.title) — affected versions: \(.affectedVersions // "unknown")"' composer-audit.json 2>/dev/null || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "exit_code=$code" >> "$GITHUB_OUTPUT"
+          echo "advisory_count=${count:-unknown}" >> "$GITHUB_OUTPUT"
+          echo "status=$(if [ -z "$count" ]; then echo error; elif [ "$count" -gt 0 ]; then echo advisories; elif [ "$code" = 0 ]; then echo clean; else echo error; fi)" >> "$GITHUB_OUTPUT"
+
+      - name: Fail the run when a lockfile carries an advisory
+        run: |
+          root_code='${{ steps.audit_root_pnpm.outputs.exit_code }}'
+          root_status='${{ steps.audit_root_pnpm.outputs.status }}'
+          backend_code='${{ steps.audit_backend_composer.outputs.exit_code }}'
+          backend_status='${{ steps.audit_backend_composer.outputs.status }}'
+          {
+            echo '### Result'
+            echo
+            echo '| lockfile | status | exit code |'
+            echo '| --- | --- | --- |'
+            echo "| pnpm-lock.yaml | $root_status | $root_code |"
+            echo "| back/composer.lock | $backend_status | $backend_code |"
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$root_status" = advisories ] || [ "$backend_status" = advisories ]; then
+            echo "::error::Dependency advisories found in the lockfiles marked 'advisories' above. The findings are in the run summary."
+            exit 1
+          fi
+          if [ "$root_status" != clean ] || [ "$backend_status" != clean ]; then
+            echo "::error::The dependency audit could not complete for the lockfiles not marked 'clean' above: the advisory source is disabled or unreachable, or the audit tool failed, so this run reports no advisories for them."
+            exit 1
+          fi
+          echo "No advisories in pnpm-lock.yaml or back/composer.lock."
