@@ -17,8 +17,11 @@
 |   2. BACK_PORT in the shell
 |   3. SERVER_PORT exported in the environment
 |   4. SERVER_PORT in the env file of the mode (back/.env.<mode>)
-|   5. SERVER_PORT in the generic env file (back/.env)
-|   6. 8000, the default of Laravel
+|   5. 8000, the default of Laravel
+|
+| The generic env file (back/.env) is not a source of the port anymore
+| (GitHub issue #63): the file of the mode is the file that decides, and
+| a declaration of the generic file is reported as ignored.
 |
 | The chain of the frontend, resolved here too because the allowlists of
 | the API have to name the origin the SPA really serves:
@@ -35,6 +38,7 @@
 */
 
 require_once __DIR__.'/env-shell.php';
+require_once __DIR__.'/env-mode.php';
 
 if (! function_exists('glitchvy_env_port_valid')) {
     /**
@@ -171,7 +175,6 @@ if (! function_exists('glitchvy_env_port_valid')) {
         $backDir = $context['backDir'] ?? dirname(__DIR__);
         $mode = $context['mode'] ?? glitchvy_env_mode($backDir);
         $modeFile = glitchvy_env_mode_file($backDir, $mode);
-        $genericFile = $backDir.'/.env';
 
         $argv = $context['argv'] ?? ($_SERVER['argv'] ?? []);
         $argv = is_array($argv) ? $argv : [];
@@ -179,7 +182,6 @@ if (! function_exists('glitchvy_env_port_valid')) {
         $option = glitchvy_env_command($argv) === 'serve' ? glitchvy_env_port_option($argv) : null;
 
         $modeDeclarations = glitchvy_env_read_declarations($modeFile);
-        $genericDeclarations = glitchvy_env_read_declarations($genericFile);
 
         $candidates = [
             [
@@ -202,13 +204,6 @@ if (! function_exists('glitchvy_env_port_valid')) {
                 'source' => 'mode-file',
                 'origin' => glitchvy_env_label($modeFile),
                 'label' => glitchvy_env_label($modeFile),
-            ],
-            [
-                'name' => 'SERVER_PORT',
-                'value' => $genericDeclarations['SERVER_PORT'] ?? null,
-                'source' => 'generic-file',
-                'origin' => glitchvy_env_label($genericFile),
-                'label' => glitchvy_env_label($genericFile),
             ],
         ];
 
@@ -271,8 +266,8 @@ if (! function_exists('glitchvy_env_port_valid')) {
             }
         }
 
-        // The local variants never decide a port: a declaration there is
-        // reported as ignored, never applied silently.
+        // The generic file and the local variants never decide a port: a
+        // declaration there is reported as ignored, never applied silently.
         $resolution['rejected'] = array_merge(
             $resolution['rejected'],
             glitchvy_env_ignored_declarations(
@@ -337,12 +332,7 @@ if (! function_exists('glitchvy_env_port_valid')) {
 
         // The generic file and the local variants of the frontend never
         // decide the port.
-        $ignoredFiles = array_merge(
-            [
-                ['label' => 'the generic file', 'file' => $frontDir.'/.env'],
-            ],
-            glitchvy_env_ignored_files($frontDir, $mode),
-        );
+        $ignoredFiles = glitchvy_env_ignored_files($frontDir, $mode);
 
         $resolution['rejected'] = array_merge(
             $resolution['rejected'],
@@ -378,16 +368,12 @@ if (! function_exists('glitchvy_env_port_valid')) {
             ],
         ];
 
-        foreach ([
-            glitchvy_env_mode_file($backDir, $mode),
-            $backDir.'/.env',
-        ] as $file) {
-            $declarations = glitchvy_env_read_declarations($file);
+        // The file of the mode is the file that decides: the generic file
+        // does not hold a value of the origin anymore (issue #63).
+        $file = glitchvy_env_mode_file($backDir, $mode);
+        $declarations = glitchvy_env_read_declarations($file);
 
-            if (! isset($declarations['FRONTEND_URL'])) {
-                continue;
-            }
-
+        if (isset($declarations['FRONTEND_URL'])) {
             $candidates[] = [
                 'name' => 'FRONTEND_URL',
                 'value' => $declarations['FRONTEND_URL'],
@@ -432,19 +418,6 @@ if (! function_exists('glitchvy_env_port_valid')) {
         }
 
         return ['url' => $declared, 'origin' => $origin];
-    }
-
-    /**
-     * Publish a value in the environment, so Laravel reads it.
-     *
-     * The repository of Laravel is immutable: a variable that is already in
-     * the environment survives the load of the env files.
-     */
-    function glitchvy_env_publish(string $name, string $value): void
-    {
-        putenv($name.'='.$value);
-        $_ENV[$name] = $value;
-        $_SERVER[$name] = $value;
     }
 
     /**

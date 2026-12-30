@@ -15,7 +15,7 @@ use Laravel\Sanctum\Http\Middleware\EnsureFrontendRequestsAreStateful;
 // Laravel loads the env files: the repository of Laravel is immutable, so
 // the values that are published here (SERVER_PORT, FRONTEND_URL) survive
 // the load and the chain of the issue decides the port: the shell, the
-// env file of the mode, the generic env file, the default.
+// env file of the mode, the default.
 //
 // The frontend resolves the same way (front/config/devPorts.ts), so the
 // dev server, the proxy, the stop script and the documentation all read
@@ -31,7 +31,7 @@ require_once __DIR__.'/env-runtime.php';
 
 glitchvy_apply_env_port();
 
-return Application::configure(basePath: dirname(__DIR__))
+$app = Application::configure(basePath: dirname(__DIR__))
     ->withRouting(
         web: __DIR__.'/../routes/web.php',
         api: __DIR__.'/../routes/api.php',
@@ -78,3 +78,41 @@ return Application::configure(basePath: dirname(__DIR__))
             fn (Request $request) => $request->is('api/*') || $request->expectsJson(),
         );
     })->create();
+
+// The file of the mode is the file that the application reads (GitHub
+// issue #63): Laravel loads the generic env file when nothing says
+// otherwise, and that file does not decide anything anymore. The file is
+// named here, before the framework loads any env file, and the
+// environment of the application is published as the mode, so both agree.
+glitchvy_env_force_mode_file($app);
+
+$mode = glitchvy_env_mode();
+$argv = $_SERVER['argv'] ?? [];
+$isServe = is_array($argv) && glitchvy_env_command($argv) === 'serve';
+
+// A file of the mode that does not exist leaves the application without
+// an env file: the console says which file is missing, so the cause is
+// not a mystery. The report goes to the log of the server when the
+// application runs under a web server, because a production deploy that
+// does not publish the file of the mode fails without saying why.
+//
+// The mode of the tests is not reported: the suite reads its env from the
+// runner (phpunit.xml), not from a file of the machine.
+if ($mode !== 'testing') {
+    $notice = glitchvy_env_mode_file_notice(dirname(__DIR__), $mode);
+
+    if ($notice !== null) {
+        error_log($notice);
+    }
+}
+
+// The declarations that the ignored files hold are reported: they are not
+// applied silently, so a developer that moved a declaration to the
+// generic file knows that it is not in effect.
+if ($isServe) {
+    foreach (glitchvy_env_ignored_report(dirname(__DIR__), $mode) as $line) {
+        fwrite(STDOUT, $line.PHP_EOL);
+    }
+}
+
+return $app;
