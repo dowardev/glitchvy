@@ -377,20 +377,23 @@ describe('the publication of the running backend', () => {
 /**
  * The template of the mode of the frontend (GitHub issue #62).
  *
- * The template is the file a developer copies to the env file of the mode,
- * so it has to declare the port the model falls back to, and it has to name
- * the origin of that default the way the model names it. The name of the
+ * The template is the file a developer copies to the env file of the mode.
+ * It declares no port: the default of the model decides it, and a template
+ * that declares the port hides that origin behind a declaration that only
+ * repeats the default. The template names the knob (commented) and the
+ * origin of the default, the way the model names it. The name of the
  * template is assembled by parts, because a real env file is a secret and
  * the tools of the repository have to keep both apart.
  */
 describe('the template of the mode of the frontend', () => {
   const TEMPLATE_NAME = ['.', 'env', '.development', '.example'].join('')
 
-  it('declares the default of Ionic and names its origin', () => {
+  it('declares no port and names the default that decides it', () => {
     const frontRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..')
     const template = readFileSync(join(frontRoot, TEMPLATE_NAME), 'utf8')
 
-    expect(template).toContain('FRONT_PORT=8100')
+    expect(template).not.toMatch(/^FRONT_PORT=/m)
+    expect(template).toContain('# FRONT_PORT=8100')
     expect(template).toContain('the default of Ionic (8100)')
     expect(template).not.toContain('the default of Vite')
   })

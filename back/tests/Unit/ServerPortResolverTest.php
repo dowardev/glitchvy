@@ -367,6 +367,27 @@ class ServerPortResolverTest extends TestCase
     }
 
     /**
+     * The template of the mode of the backend declares no port.
+     *
+     * The template is the file a developer copies to the env file of the
+     * mode. A template that declares the port hides the origin of the port
+     * behind a declaration that only repeats the default, so the template
+     * names the knob (commented) and the origin of the default, the way the
+     * model names it. The name of the template is assembled by parts,
+     * because a real env file is a secret and the tools of the repository
+     * have to keep both apart.
+     */
+    public function test_the_template_of_the_mode_declares_no_port(): void
+    {
+        $name = implode('', ['.env', '.development', '.example']);
+        $template = (string) file_get_contents(__DIR__.'/../../'.$name);
+
+        $this->assertSame(0, preg_match('/^SERVER_PORT=/m', $template));
+        $this->assertStringContainsString('# SERVER_PORT=8000', $template);
+        $this->assertStringContainsString('the default of Laravel (8000)', $template);
+    }
+
+    /**
      * @param  array<int, string>  $argv
      * @return array{port: int, source: string, origin: string, rejected: array<int, array{name: string, value: string, file: string, reason: string}>, notices: array<int, string>}
      */
