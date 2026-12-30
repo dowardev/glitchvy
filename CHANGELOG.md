@@ -39,6 +39,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The ingestion endpoints have a rate limit per project and the admin login has a throttle, so the API key of a consumer and the credentials of an admin cannot be brute-forced. Detail: `back/CHANGELOG.md`.
 - The production build of the SPA carries a strict Content-Security-Policy (`script-src 'self'`, no inline script, `frame-ancestors 'none'`). Detail: `front/CHANGELOG.md`.
 - The credentials are masked on both layers: the server scrubs the free-form columns of the events it stores with the same rules as the SDK, and the SDK masks the credential headers and the credential-shaped bearer runs without redacting the ordinary prose. Detail: `back/CHANGELOG.md` and `packages/sdk/CHANGELOG.md`.
+- The known advisories of the dependencies are now watched every day: a scheduled job reads the committed lockfiles — the npm tree of the root and the Composer tree of the server — and fails when one of them carries an advisory or when the audit cannot complete, so the notification arrives before a vulnerable package reaches a release. It opens no pull request and changes no version. The advisories that are already known are still open, so the first runs fail until they are drained.
 
 ### Fixed
 
