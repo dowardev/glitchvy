@@ -97,8 +97,9 @@ php artisan tinker --execute="App\\Models\\User::where('email', 'admin@glitchvy.
 
 Log in via the front, or use the API directly.
 
-The port of the API is decided by `back/.env.development` (`SERVER_PORT`),
-and `BACK_PORT` in the shell overrides it for one run. See [the ports of the
+The port of the API is 8000, the default of the model: the env file of the
+mode (`back/.env.development`) can declare it (`SERVER_PORT`), and `BACK_PORT`
+in the shell overrides it for one run. See [the ports of the
 development](#the-ports-of-the-development).
 
 **No demo data in this database.** The demo lives in its own sandbox, so a
@@ -184,16 +185,17 @@ FRONT_PORT=8101 pnpm dev:admin          # the SPA on 8101
 BACK_PORT=9000 FRONT_PORT=8101 pnpm dev:admin   # the proxy follows 9000
 ```
 
-- The file of the mode decides: `front/.env.development` and
-  `back/.env.development`. Each side names its own mode: the SPA takes the
-  mode of Vite (`--mode`), the API takes the mode of artisan (`--env`), of
-  the environment (`APP_ENV`) or of the generic file of the backend
-  (`back/.env` declares `APP_ENV`). The generic file of the frontend and
-  the local variants (`.env.local`, `.env.development.local`) never decide a
-  port: a declaration they hold is reported as ignored, never applied
-  silently. The generic file of the backend is the fallback of the last
-  resort: it decides only when neither the shell nor the file of the mode
-  declares a port.
+- The file of the mode can decide: `front/.env.development` and
+  `back/.env.development`. The templates of the mode declare no port, so
+  the default decides it until a developer declares one. Each side names
+  its own mode: the SPA takes the mode of Vite (`--mode`), the API takes
+  the mode of artisan (`--env`), of the environment (`APP_ENV`) or of the
+  generic file of the backend (`back/.env` declares `APP_ENV`). The
+  generic file of the frontend and the local variants (`.env.local`,
+  `.env.development.local`) never decide a port: a declaration they hold
+  is reported as ignored, never applied silently. The generic file of the
+  backend is the fallback of the last resort: it decides only when neither
+  the shell nor the file of the mode declares a port.
 - The shell wins over every file, for one run. An empty value counts as
   absent.
 - The `--port` of the command line wins over the shell and over the files:

@@ -32,12 +32,16 @@ The chains, from the strongest source to the weakest:
 
 The rules that come with them:
 
-- The file of the mode decides, and **each side names its mode in its own
+- The file of the mode can decide, and **each side names its mode in its own
   way**: the SPA takes the mode of Vite (`--mode=production`, or the mode of
   the command), and the API takes the mode of artisan (`--env=production`), of
   the environment (`APP_ENV=production`) or of the generic file of the backend
   (`back/.env` declares `APP_ENV`). `APP_ENV` never names the mode of the
   SPA, and `--mode` never names the mode of the API.
+- The templates of the mode declare no port: the default decides it, so a
+  fresh clone runs on 8100 and 8000 with the origin that the default names,
+  and a template that repeated the number would hide that origin behind a
+  declaration.
 - The mode of the API is the one that decides the file of the API, and the
   API publishes it: the SPA resolves the port of the API with the mode the
   API really runs in, never with its own.

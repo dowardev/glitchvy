@@ -492,9 +492,10 @@ configure_backend() {
         default_app_name="${prev_app_name:-$(grep -E "^APP_NAME=" "$example_file" | cut -d= -f2- | tr -d '"' || echo "Glitchvy")}"
         default_app_url="${prev_app_url:-$(grep -E "^APP_URL=" "$example_file" | cut -d= -f2- || echo "http://localhost:8000")}"
         # The default of the admin SPA in development is the port of Ionic
-        # (8100); front/.env.development declares it as FRONT_PORT. The
-        # file of the mode decides it, and the shell overrides it for one run.
-        default_frontend_url="${prev_frontend_url:-$(grep -E "^FRONTEND_URL=" "$example_file" | cut -d= -f2- || echo "http://localhost:8100")}"
+        # (8100). The template of the backend declares no FRONTEND_URL, so
+        # the default of the model is the one that the prompt offers.
+        frontend_url_of_template="$(get_env_default FRONTEND_URL "$example_file")"
+        default_frontend_url="${prev_frontend_url:-${frontend_url_of_template:-http://localhost:8100}}"
         default_db_connection="${prev_db_connection:-mysql}"
 
         app_name="$(ask "App name" "$default_app_name")"
@@ -619,24 +620,26 @@ configure_backend() {
         sed_set ".env" "SSO_CLIENT_SECRET" "$GLITCHVY_SSO_CLIENT_SECRET" || die $?
     fi
 
-    # The env file of the mode decides the port of the backend
-    # (GitHub issue #62): back/.env.development declares SERVER_PORT in
-    # development, and the shell overrides it for one run
-    # (BACK_PORT=9000 php artisan serve). The generic file keeps a
-    # fallback value, and the local variants never decide a port.
+    # The env file of the mode can decide the port of the backend
+    # (GitHub issue #62): it declares no port in development, so the
+    # default of Laravel (8000) decides it, and the shell overrides it for
+    # one run (BACK_PORT=9000 php artisan serve). The generic file can hold
+    # a fallback value, and the local variants never decide a port.
     if [ "$DEV_MODE" = true ]; then
         if [ ! -f ".env.development" ]; then
             cat > ".env.development" <<'ENVEOF'
 # Backend env file of the development mode - Glitchvy Laravel server
 #
-# The port of the backend is decided here. The shell overrides it for one
-# run (BACK_PORT=9000 php artisan serve), and the default of Laravel
-# (8000) is the fallback.
-SERVER_PORT=8000
+# The port of the backend is NOT declared here:
+# the default of Laravel (8000) decides it. Declare it here to move the
+# backend for good, and the shell overrides it for one run
+# (BACK_PORT=9000 php artisan serve). The option of the command line wins
+# over both (php artisan serve --port=9001).
+# SERVER_PORT=8000
 ENVEOF
             restrict_env_permissions ".env.development" || die $?
             remember_env_file ".env.development" ""
-            log_info "Created the env file of the mode: .env.development (SERVER_PORT=8000)"
+            log_info "Created the env file of the mode: .env.development (the port is the default of Laravel, 8000)"
         fi
     fi
 
