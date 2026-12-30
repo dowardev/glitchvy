@@ -45,7 +45,7 @@ Key environment variables (see `.env.example`):
 | `GLITCHVY_CSRF_RATE_LIMIT` | Rate limit of the CSRF cookie endpoint, per IP (`requests,minutes`) | `60,1` |
 | `SANCTUM_STATEFUL_DOMAINS` | Extra origins allowed to authenticate with the session cookie. The loopback origins are stateful in every environment | (empty: `config/sanctum.php` adds the loopback) |
 | `CORS_ALLOWED_ORIGINS` | Origins allowed to call the API (`*` by default: the SDK posts from the consumer app's own origin) | `*` |
-| `SERVER_PORT` | The port of the API, in `back/.env.development`. `BACK_PORT` in the shell overrides it for one run | `8000` |
+| `SERVER_PORT` | The port of the API. The default of the model decides it; declare it in `back/.env.development` to move it, and `BACK_PORT` in the shell overrides it for one run | `8000` |
 | `FRONTEND_URL` | The origin of the SPA. A loopback origin takes the resolved frontend port | `http://localhost:8100` |
 | `SESSION_SAME_SITE` | SameSite attribute of the session cookie | `lax` |
 | `SESSION_SECURE_COOKIE` | Send the session cookie over HTTPS only | `false` |
@@ -68,8 +68,8 @@ php artisan serve
 # Server runs on http://localhost:8000
 ```
 
-The port is decided by `back/.env.development` (`SERVER_PORT`), and the shell
-overrides it for one run:
+The port is 8000, the default of the model: `back/.env.development` can
+declare it (`SERVER_PORT`), and the shell overrides it for one run:
 
 ```bash
 BACK_PORT=9000 php artisan serve   # → http://localhost:9000
@@ -83,9 +83,9 @@ php artisan serve --port=9001   # → http://localhost:9001
 ```
 
 `BACK_PORT` is mapped to the `SERVER_PORT` that `artisan serve` reads. The
-port of the SPA (`FRONT_PORT`, in `front/.env.development`) and the port of
-the API share one model, so the allowlists of the API name the origin the
-SPA really serves. See [the ports of the development](../README.md#the-ports-of-the-development).
+port of the SPA (`FRONT_PORT`, declared in `front/.env.development`) and the
+port of the API share one model, so the allowlists of the API name the
+origin the SPA really serves. See [the ports of the development](../README.md#the-ports-of-the-development).
 
 ## API Endpoints
 

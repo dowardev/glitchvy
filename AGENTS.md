@@ -38,6 +38,10 @@ The rules that come with them:
   the environment (`APP_ENV=production`) or of the generic file of the backend
   (`back/.env` declares `APP_ENV`). `APP_ENV` never names the mode of the
   SPA, and `--mode` never names the mode of the API.
+- The templates of the mode declare no port: the default decides it, so a
+  fresh clone runs on 8100 and 8000 with the origin that the default names,
+  and a template that repeated the number would hide that origin behind a
+  declaration.
 - The mode of the API is the one that decides the file of the API, and the
   API publishes it: the SPA resolves the port of the API with the mode the
   API really runs in, never with its own.

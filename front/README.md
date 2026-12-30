@@ -33,10 +33,10 @@ Start the dev server:
 pnpm dev
 ```
 
-It listens on port **8100**, the port the file of the mode declares
-(`front/.env.development`) and the port `FRONT_PORT` in the shell overrides
-for one run. The `--port` of the command line wins over both, and the
-declaration that it displaces is reported.
+It listens on port **8100**, the default of the model: the file of the mode
+(`front/.env.development`) can declare it, and the port `FRONT_PORT` in the
+shell overrides it for one run. The `--port` of the command line wins over
+both, and the declaration that it displaces is reported.
 
 ```bash
 FRONT_PORT=8101 pnpm dev   # → http://localhost:8101
@@ -44,7 +44,7 @@ pnpm dev --port=8102       # → http://localhost:8102
 ```
 
 The mode of the SPA is the mode of Vite (`--mode`): `front/.env.<mode>` is the
-file that decides its port, and `APP_ENV` never names it.
+file that can decide its port, and `APP_ENV` never names it.
 
 The dev server publishes the port it really took in `.dev-runtime/` (ignored
 by git), so the API can name that origin in its allowlists even when the port
@@ -71,7 +71,7 @@ cp .env.example .env.local
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `VITE_GLITCHVY_API_URL` | `/api` | API base path (proxied in dev) |
-| `FRONT_PORT` | `8100` | The port of the dev server, in `front/.env.development`. `FRONT_PORT` in the shell overrides it for one run |
+| `FRONT_PORT` | `8100` | The port of the dev server. The default of the model decides it; declare it in `front/.env.development` to move it, and `FRONT_PORT` in the shell overrides it for one run |
 | `VITE_GLITCHVY_PROXY_TARGET` | the resolved port of the API | The target of the proxy. It follows the resolved backend port; an explicit value in the shell wins for that run, the same variable in a file is reported as ignored |
 | `VITE_GLITCHVY_CSP_CONNECT_SRC` | `'self'` | `connect-src` of the production CSP. Add the API origin when the SPA is served from another host (e.g. `'self' https://errors.dowar.xyz`) |
 
