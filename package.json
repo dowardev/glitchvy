@@ -16,7 +16,9 @@
     "build": "pnpm -r --if-present build",
     "clean": "pnpm -r --if-present clean",
     "dev:sdk": "pnpm --filter @dowardev/glitchvy dev",
-    "dev:admin": "pnpm --filter glitchvy-admin dev"
+    "dev:admin": "pnpm --filter glitchvy-admin dev",
+    "dev:back": "cd back && php artisan serve",
+    "dev:stop": "bash scripts/dev-stop.sh"
   },
   "spdx": {
     "copyright": "2026 DowarDev",

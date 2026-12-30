@@ -47,12 +47,16 @@
 glitchvy/
 ├── LICENSE                              (AGPL-3.0)
 ├── README.md
+├── AGENTS.md                            (the working agreement of the monorepo)
 ├── CHANGELOG.md                         (Keep a Changelog)
 ├── .gitlab-ci.yml                       (lint + test + build per package)
 ├── .editorconfig
 ├── .gitignore
 ├── package.json                         (root, pnpm workspaces)
 ├── pnpm-workspace.yaml
+├── setup.sh                             (first-run configuration)
+├── scripts/
+│   └── dev-stop.sh                      (stops the dev servers of this repo)
 ├── packages/
 │   └── sdk/                             (npm `@dowardev/glitchvy` — the only consumer installable)
 ├── front/                               (npm `glitchvy-admin` — Vue 3 + Ionic)
@@ -71,11 +75,31 @@ The three top-level directories mirror the runtime split: **`packages/`** is the
 ```bash
 cd back
 composer install
-php artisan migrate --seed
+cp .env.example .env
+php artisan key:generate
 php artisan serve  # → http://127.0.0.1:8000
 ```
 
-The seeder creates an initial admin user (`admin@glitchvy.app`) and prints a random password to stdout. Log in via the front, or use the API directly.
+The repository carries a migrated and seeded SQLite database
+(`back/database/database.sqlite`): with `DB_CONNECTION=sqlite` in `.env` the
+API runs without any external service. With MySQL, run
+`php artisan migrate --seed` first.
+
+The seeder creates an initial admin user (`admin@glitchvy.app`) and prints a
+random password to stdout when it seeds a new database. The database that the
+repository ships is already seeded, so it has no printed password: give the
+admin of the shipped one a password of your own with
+
+```bash
+cd back
+php artisan tinker --execute="App\\Models\\User::where('email', 'admin@glitchvy.app')->update(['password' => bcrypt('your-password')])"
+```
+
+Log in via the front, or use the API directly.
+
+The port of the API is decided by `back/.env.development` (`SERVER_PORT`),
+and `BACK_PORT` in the shell overrides it for one run. See [the ports of the
+development](#the-ports-of-the-development).
 
 **No demo data in this database.** The demo lives in its own sandbox, so a
 freshly migrated database shows empty lists. To see a populated app:
@@ -104,10 +128,23 @@ curl -X POST http://127.0.0.1:8000/api/auth/login \
 ```bash
 cd front
 pnpm install
-ionic s   # → http://localhost:8100
+pnpm dev   # → http://localhost:8100
 ```
 
-`VITE_GLITCHVY_API_URL` defaults to `/api` (proxied to Laravel in dev). Set `VITE_GLITCHVY_PROXY_TARGET` if your Laravel isn't on :8000.
+`ionic serve` works as well, and it takes the same port: it needs the Ionic
+CLI (`npm install -g @ionic/cli`). The hook `serve:before` of the project
+gives the CLI the port of the model, so a direct `ionic serve` obeys the
+same precedence as `pnpm dev:admin`: the option of the command line wins,
+then the shell, then the env file of the mode, then the default of Ionic.
+
+`VITE_GLITCHVY_API_URL` defaults to `/api` (proxied to Laravel in dev). The
+target of the proxy follows the resolved port of the API, so it never points
+at a different backend than the one that runs.
+
+8100 is the default of the frontend: the port of Ionic, the framework the SPA
+is built with. The dev server of this repository is Vite, but the project
+follows the convention of the framework it is built with; see
+`front/README.md`.
 
 ### SDK (consumer installable)
 
@@ -128,6 +165,75 @@ initErrorReporter({
   environment: 'production',
 });
 ```
+
+## The ports of the development
+
+**One env file per mode decides the port, the shell overrides it for one
+run.** The frontend, the backend, the proxy, the stop script and the
+allowlists of the API resolve the port through the same model, so they can
+never disagree.
+
+| Side | Chain (strongest first) |
+|---|---|
+| Frontend | `--port` (command line) → `FRONT_PORT` (shell) → `FRONT_PORT` of `front/.env.<mode>` → `8100` |
+| Backend | `--port` (command line) → `BACK_PORT` (shell) → `SERVER_PORT` (exported) → `SERVER_PORT` of `back/.env.<mode>` → `SERVER_PORT` of `back/.env` → `8000` |
+
+```bash
+BACK_PORT=9000 pnpm dev:back            # the API on 9000
+FRONT_PORT=8101 pnpm dev:admin          # the SPA on 8101
+BACK_PORT=9000 FRONT_PORT=8101 pnpm dev:admin   # the proxy follows 9000
+```
+
+- The file of the mode decides: `front/.env.development` and
+  `back/.env.development`. Each side names its own mode: the SPA takes the
+  mode of Vite (`--mode`), the API takes the mode of artisan (`--env`), of
+  the environment (`APP_ENV`) or of the generic file of the backend
+  (`back/.env` declares `APP_ENV`). The generic file of the frontend and
+  the local variants (`.env.local`, `.env.development.local`) never decide a
+  port: a declaration they hold is reported as ignored, never applied
+  silently. The generic file of the backend is the fallback of the last
+  resort: it decides only when neither the shell nor the file of the mode
+  declares a port.
+- The shell wins over every file, for one run. An empty value counts as
+  absent.
+- The `--port` of the command line wins over the shell and over the files:
+  the declaration that it displaces is reported with its origin and the
+  value that decided, so a developer that declared a port knows that the
+  command line won. An option that agrees with the declaration displaces
+  nothing, and the declaration keeps the origin of the port. When nothing
+  is declared, the option decides alone and the origin of the port is the
+  option of the command line.
+- The option lives in the command of its own server, so the other side
+  cannot see it: it learns the port through the publication of the runtime
+  channel. That is why the variables of the shell remain the way to move
+  both sides at once.
+- The proxy of the dev server targets the resolved port of the API, and it
+  recomputes that target on every request: the API publishes the port it
+  really took, so the SPA follows it even when it started later. An explicit
+  `VITE_GLITCHVY_PROXY_TARGET` in the shell overrides that target for one
+  run; the same variable declared in a file is ignored and reported, because
+  the model owns the target. The dev server uses `strictPort: true`: a busy
+  port is a failure with a clear message, never a silent jump.
+- The allowlists of the API (CORS and Sanctum) name the origin the SPA
+  really serves, including the port that the dev server published.
+
+```bash
+pnpm dev:stop   # stops the dev servers of THIS repository
+```
+
+The stop script stops the servers by process, never by port: it only stops
+the processes whose working directory is inside this repository AND whose
+command line runs the entrypoint of a development server with the
+interpreter of that side (`php artisan serve` or `node` with the vite
+entrypoint), so a foreign process, or a process that only mentions those
+names, is never touched. The interpreter also decides which entrypoint is
+admissible: php can only run the backend entrypoint and node (also named
+`nodejs` in the distributions that ship that name) can only run the frontend
+one, so a cross pair is not a server of this repository. It exits with an
+error when it could not signal a server, so an automated run can retry.
+
+The detail of the model, and the commands of the monorepo, live in
+[AGENTS.md](./AGENTS.md).
 
 ## Status
 

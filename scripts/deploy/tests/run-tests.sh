@@ -2,11 +2,12 @@
 # SPDX-FileCopyrightText: 2026 DowarDev
 # SPDX-License-Identifier: AGPL-3.0-only
 #
-# Glitchvy — tests for the deployment tooling.
+# Glitchvy — tests for the tooling of the repository.
 #
-# They cover the parts of the deploy tooling that can break silently:
+# They cover the parts of the tooling that can break silently:
 # the rollback tag selection, the env file writer, the destructive
-# migration guard and the tarball exclusions.
+# migration guard, the tarball exclusions and the matcher of the
+# development servers of the stop script.
 #
 # Usage: scripts/deploy/tests/run-tests.sh
 set -uo pipefail
@@ -15,6 +16,8 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 PREVIOUS_TAG_SCRIPT="$REPO_ROOT/scripts/ci/previous-tag.sh"
 SETUP_SCRIPT="$REPO_ROOT/setup.sh"
 DEPLOY_SCRIPT="$REPO_ROOT/scripts/deploy/deploy.sh"
+DEV_STOP_SCRIPT="$REPO_ROOT/scripts/dev-stop.sh"
+TOOLING_TESTS_SCRIPT="$REPO_ROOT/scripts/deploy/tests/run-tests.sh"
 
 PASSED=0
 FAILED=0
@@ -47,14 +50,65 @@ skip() {
     echo "  [SKIP] $1"
 }
 
+# The grammar of the header of a function, written once and shared by the
+# extraction and by the check of isolation: the optional keyword
+# "function", the name of the function, the optional pair of parentheses
+# and the brace that opens the body. The name is a placeholder that the
+# caller replaces. The header of a top level function starts in the first
+# column, like the shell wants it.
+HEADER_GRAMMAR='^(function[[:space:]]+)?%s[[:space:]]*([(][[:space:]]*[)][[:space:]]*)?[{]'
+
+# The header of any function of a shell script.
+ANY_FUNCTION_HEADER="$(printf "$HEADER_GRAMMAR" '[A-Za-z_][A-Za-z0-9_]*')"
+
 # Extract one function from a shell script and load it in isolation, with
-# the logging helpers stubbed out.
+# the logging helpers stubbed out. The names are a list, so a function and
+# the helpers it calls are loaded together.
 load_function() {
+    local script="$1" names="$2" target="$3"
+    local name
+
+    : > "$target"
+
+    for name in $names; do
+        extract_function "$script" "$name" "$target"
+    done
+
+    # The named exit codes of the script travel with the function.
+    grep -E "^readonly EXIT_[A-Z_]+=" "$script" >> "$target" || true
+}
+
+# Extract one function and nothing else.
+#
+# The function is located by its own header and it ends where its own
+# braces end. The braces are counted outside strings and comments, and the
+# body of a heredoc is not code: a brace inside a heredoc would otherwise
+# unbalance the count and the extraction would run past the end of the
+# function, copying the code that follows it into the isolated file.
+# That code is executable when the file is sourced, so the extraction
+# fails loudly instead of loading it.
+extract_function() {
     local script="$1" name="$2" target="$3"
-    # The braces are counted outside strings and comments, so a function
-    # with braces inside them is still extracted whole.
-    awk -v name="$name" '
-        function scan(line,   i, c, quote, out) {
+    local chunk own_pattern any_pattern
+    chunk="$(mktemp)"
+
+    # The header of a function comes in several shapes: the name with the
+    # parentheses, the name with a space before them, the keyword
+    # "function", and the name without parentheses. They all come from the
+    # grammar of the header, which the extraction and the check of
+    # isolation share. The patterns are computed once, here, and the two
+    # uses below read them.
+    own_pattern="$(printf "$HEADER_GRAMMAR" "$name")"
+    any_pattern="$ANY_FUNCTION_HEADER"
+
+    awk -v header_pattern="$own_pattern" '
+        # The state of the heredoc belongs to the extraction: the scan of
+        # a line opens the heredoc and the rule of the body closes it at
+        # its terminator. It is declared here, so that no other place
+        # owns it, and the scan of a line never runs while a heredoc is
+        # open.
+        BEGIN { heredoc = ""; heredoc_dash = 0 }
+        function scan(line,   i, c, quote, out, word, rest, dash) {
             out = 0; quote = ""; i = 1
             while (i <= length(line)) {
                 c = substr(line, i, 1)
@@ -64,6 +118,31 @@ load_function() {
                     quote = c
                 } else if (c == "#") {
                     break
+                } else if (c == "<" && substr(line, i + 1, 1) == "<") {
+                    # The start of a heredoc: its body is text, not code.
+                    # The form with a dash lets its terminator be indented
+                    # with tabs; the ordinary form wants the terminator in
+                    # the first column.
+                    rest = substr(line, i + 2)
+                    dash = 0
+                    if (substr(rest, 1, 1) == "-") {
+                        dash = 1
+                        rest = substr(rest, 2)
+                    }
+                    word = ""
+                    if (match(rest, /^[[:space:]]*["'"'"']?[A-Za-z_][A-Za-z0-9_]*["'"'"']?/)) {
+                        word = substr(rest, 1, RLENGTH)
+                        sub(/^[[:space:]]*/, "", word)
+                        gsub(/["'"'"']/, "", word)
+                    }
+                    if (word != "") {
+                        heredoc = word
+                        heredoc_dash = dash
+                        i += 2 + dash + RLENGTH
+                        continue
+                    }
+                    i += 2
+                    continue
                 } else if (c == "{") {
                     out++
                 } else if (c == "}") {
@@ -73,15 +152,54 @@ load_function() {
             }
             return out
         }
-        !inside && $0 ~ "^" name "\\(\\)[[:space:]]*\\{" { inside = 1; depth = 0 }
-        inside {
-            print
-            depth += scan($0)
-            if (depth <= 0) { inside = 0; exit }
+        {
+            # The body of a heredoc is text, not code: the line is the
+            # body of the heredoc or its terminator, and it never opens
+            # an extraction.
+            if (heredoc != "") {
+                term = $0
+                if (heredoc_dash) {
+                    # The form with a dash strips the tabs of its terminator.
+                    sub(/^\t+/, "", term)
+                }
+                if (term == heredoc) { heredoc = ""; heredoc_dash = 0 }
+                if (inside) body = body $0 "\n"
+                next
+            }
+
+            # The header of the function opens the extraction, and it
+            # opens it only when the line is code.
+            if (!inside && $0 ~ header_pattern) { inside = 1; depth = 0; body = "" }
+
+            delta = scan($0)
+
+            if (inside) {
+                body = body $0 "\n"
+                depth += delta
+                if (depth <= 0) { inside = 0 }
+            }
         }
-    ' "$script" > "$target"
-    # The named exit codes of the script travel with the function.
-    grep -E "^readonly EXIT_[A-Z_]+=" "$script" >> "$target" || true
+        END { printf "%s", body }
+    ' "$script" > "$chunk"
+
+    if ! grep -qE "$own_pattern" "$chunk"; then
+        echo "  [FAIL] the loader extracts '$name' in isolation" "not found in $script"
+        rm -f "$chunk"
+        return 1
+    fi
+
+    # Only the requested function may reach the isolated file: any other
+    # function header means that the extraction ran past its end.
+    local others
+    others="$(grep -E "$any_pattern" "$chunk" | grep -vE "$own_pattern" || true)"
+    if [ -n "$others" ]; then
+        echo "  [FAIL] the loader extracts '$name' in isolation" "it copied another function: $others"
+        rm -f "$chunk"
+        return 1
+    fi
+
+    cat "$chunk" >> "$target"
+    rm -f "$chunk"
 }
 
 # ============================================================
@@ -950,6 +1068,238 @@ else
 fi
 
 rm -rf "$build_dir"
+
+# ============================================================
+section "scripts/dev-stop.sh — the matcher of the development servers"
+# ============================================================
+# The stop script stops the servers by process, never by port. It must
+# never stop a process that only mentions the entrypoint of a dev server
+# (a grep, an editor, a shell that runs one), and it must report a
+# failure when it could not signal a server.
+
+stop_dir="$(mktemp -d)"
+
+load_function "$DEV_STOP_SCRIPT" "dev_interpreter_branch dev_server_matches_argv" "$stop_dir/matches.sh"
+load_function "$DEV_STOP_SCRIPT" "stop_exit_code" "$stop_dir/exit_code.sh"
+
+matches_dev_server() {
+    # shellcheck disable=SC1090
+    . "$stop_dir/matches.sh"
+    dev_server_matches_argv "$@"
+}
+
+assert_matches() {
+    local label="$1"; shift
+    if matches_dev_server "$@"; then
+        pass "$label"
+    else
+        fail "$label" "the arguments were not recognized as a development server"
+    fi
+}
+
+assert_not_matches() {
+    local label="$1"; shift
+    if matches_dev_server "$@"; then
+        fail "$label" "the arguments were recognized as a development server"
+    else
+        pass "$label"
+    fi
+}
+
+assert_matches "recognizes the backend server" php artisan serve
+assert_matches "recognizes the backend server with a path and a port" php "$REPO_ROOT/back/artisan" serve --port=9000
+assert_matches "recognizes the backend server with the mode of the environment" php artisan --env=production serve
+assert_matches "recognizes the backend server with the mode as a separate option" php artisan --env production serve
+assert_matches "recognizes the frontend server" node "$REPO_ROOT/front/node_modules/vite/bin/vite.js"
+assert_matches "recognizes the frontend server through the bin of the package" node "$REPO_ROOT/front/node_modules/.bin/vite"
+
+assert_not_matches "ignores a queue worker" php artisan queue:work
+assert_not_matches "ignores the console without a command" php artisan
+assert_not_matches "ignores a build of the frontend" node "$REPO_ROOT/front/node_modules/vite/bin/vite.js" build
+assert_not_matches "ignores a build of the frontend with a mode" node "$REPO_ROOT/front/node_modules/vite/bin/vite.js" build --mode production
+assert_matches "recognizes the frontend server whose mode is named build" node "$REPO_ROOT/front/node_modules/vite/bin/vite.js" --mode build
+assert_matches "recognizes the frontend server whose mode is a separate option" node "$REPO_ROOT/front/node_modules/vite/bin/vite.js" --mode production
+assert_matches "recognizes the frontend server with the mode of the package" node "$REPO_ROOT/front/node_modules/vite/bin/vite.js" --config vite.config.ts
+assert_not_matches "ignores a process that only mentions the backend server" grep -rn "artisan serve" .
+assert_not_matches "ignores a grep that mentions the backend server" grep -rn artisan serve .
+assert_not_matches "ignores a grep that mentions the interpreter too" grep -rn php artisan serve .
+assert_not_matches "ignores a git that mentions the backend server" git grep artisan serve
+assert_not_matches "ignores a ripgrep that mentions the backend server" rg artisan serve
+assert_not_matches "ignores a process that only mentions the frontend server" grep -rn "vite/bin/vite.js" .
+assert_not_matches "ignores a grep that mentions the frontend server" grep -rn vite/bin/vite.js .
+assert_not_matches "ignores a grep that mentions the interpreter too" grep -rn node vite/bin/vite.js .
+assert_not_matches "ignores the shell that runs the server" bash -c "php artisan serve"
+
+# The interpreter of the side runs the entrypoint: the name of node is also
+# `nodejs` in the distributions that ship that name.
+assert_matches "recognizes the frontend server started by the nodejs alias" nodejs "$REPO_ROOT/front/node_modules/vite/bin/vite.js"
+assert_matches "recognizes the frontend server started by a versioned node" node20 "$REPO_ROOT/front/node_modules/vite/bin/vite.js"
+
+# The interpreter decides the branch, so a cross pair is not a server.
+assert_not_matches "ignores the artisan entrypoint run by node" node artisan serve
+assert_not_matches "ignores the vite entrypoint run by php" php "$REPO_ROOT/front/node_modules/vite/bin/vite.js"
+
+status="$( . "$stop_dir/exit_code.sh"; stop_exit_code 0 0 )"
+if [ "$status" = "0" ]; then
+    pass "reports success when every server was stopped"
+else
+    fail "reports success when every server was stopped" "got '$status'"
+fi
+
+status="$( . "$stop_dir/exit_code.sh"; stop_exit_code 1 1 )"
+if [ "$status" = "1" ]; then
+    pass "reports a failure when a server could not be signaled"
+else
+    fail "reports a failure when a server could not be signaled" "got '$status'"
+fi
+
+# The scan does not read the executable of every process: the interpreter
+# of the arguments already decides the branch, and a fork per process of
+# the machine is what made the stop script slow.
+if grep -q '/proc/\$pid/exe' "$DEV_STOP_SCRIPT"; then
+    fail "the scan does not read the executable of the processes" "it reads the executable of every process"
+else
+    pass "the scan does not read the executable of the processes"
+fi
+
+# ============================================================
+section "the loader of the tests — it extracts one function in isolation"
+# ============================================================
+# The harness sources the file it extracts, so the file must hold the
+# requested function and nothing else. A brace inside a heredoc is text
+# and not code: if the extraction counted it, it would run past the end
+# of the function and load the code that follows it.
+
+loader_dir="$(mktemp -d)"
+cat > "$loader_dir/sample.sh" <<'SAMPLE'
+sample_one() {
+    cat <<SAMPLE_HEREDOC
+{
+SAMPLE_HEREDOC
+    echo "one"
+}
+sample_intervening() {
+    echo "intervening"
+}
+sample_two() {
+    echo "two"
+}
+SAMPLE
+
+load_function "$loader_dir/sample.sh" "sample_one sample_two" "$loader_dir/isolated.sh"
+
+if grep -q "sample_intervening" "$loader_dir/isolated.sh"; then
+    fail "the loader extracts the requested functions only" "it copied the function that follows them"
+else
+    pass "the loader extracts the requested functions only"
+fi
+
+if grep -q "sample_one()" "$loader_dir/isolated.sh" && grep -q "sample_two()" "$loader_dir/isolated.sh"; then
+    pass "the loader extracts every requested function"
+else
+    fail "the loader extracts every requested function" "a requested function is missing"
+fi
+
+# The isolated file holds the requested functions and nothing else: the
+# number of headers it carries is the number of the requested names. This
+# is the end-to-end check of the ordinary path, and the case of the
+# heredoc with a dash below covers the other path.
+isolated_count="$(grep -cE "$ANY_FUNCTION_HEADER" "$loader_dir/isolated.sh" || true)"
+if [ "$isolated_count" = "2" ]; then
+    pass "the isolated file holds no other function"
+else
+    fail "the isolated file holds no other function" "it holds $isolated_count functions, expected 2"
+fi
+
+# The body of a heredoc is text: a line of it that looks like the header
+# of the function does not open the extraction, not even when the heredoc
+# comes before the function.
+printf '%s\n' \
+    'cat <<BODY' \
+    'text_one() {' \
+    'BODY' \
+    'text_one() {' \
+    '    echo "one"' \
+    '}' > "$loader_dir/text.sh"
+
+load_function "$loader_dir/text.sh" "text_one" "$loader_dir/text_isolated.sh"
+
+if grep -q "text_one" "$loader_dir/text_isolated.sh" && ! grep -q "BODY" "$loader_dir/text_isolated.sh"; then
+    pass "the loader ignores a header inside the body of a heredoc"
+else
+    fail "the loader ignores a header inside the body of a heredoc" "the extraction did not stay inside the function"
+fi
+
+# A function nested in the body of the extracted one belongs to it: it is
+# not a second function in the isolated file.
+printf '%s\n' \
+    'nested_one() {' \
+    '    helper() {' \
+    '        echo "helper"' \
+    '    }' \
+    '    echo "one"' \
+    '}' > "$loader_dir/nested.sh"
+
+load_function "$loader_dir/nested.sh" "nested_one" "$loader_dir/nested_isolated.sh"
+
+if grep -q "helper" "$loader_dir/nested_isolated.sh"; then
+    pass "the loader keeps the function nested in the extracted one"
+else
+    fail "the loader keeps the function nested in the extracted one" "the extraction did not reach the nested function"
+fi
+
+# The form with a dash lets its terminator be indented with tabs, and the
+# body of the heredoc is text: a brace inside it must not unbalance the
+# count of the extraction.
+printf '%s\n' \
+    'dash_one() {' \
+    '    cat <<-DASH_BODY' \
+    "$(printf '\t{')" \
+    "$(printf '\tDASH_BODY')" \
+    '    echo "one"' \
+    '}' \
+    'dash_intervening() {' \
+    '    echo "intervening"' \
+    '}' > "$loader_dir/dashed.sh"
+
+load_function "$loader_dir/dashed.sh" "dash_one" "$loader_dir/dashed_isolated.sh"
+
+if grep -q "dash_one" "$loader_dir/dashed_isolated.sh" && ! grep -q "dash_intervening" "$loader_dir/dashed_isolated.sh"; then
+    pass "the loader reads the heredoc whose terminator is indented"
+else
+    fail "the loader reads the heredoc whose terminator is indented" "the extraction did not stay inside the function"
+fi
+
+# The header of a function comes in several shapes.
+printf '%s\n' \
+    'shape_keyword() {' \
+    '    echo "keyword"' \
+    '}' \
+    'shape_spaced () {' \
+    '    echo "spaced"' \
+    '}' > "$loader_dir/shapes.sh"
+
+load_function "$loader_dir/shapes.sh" "shape_keyword shape_spaced" "$loader_dir/shapes_isolated.sh"
+
+if grep -q "shape_keyword" "$loader_dir/shapes_isolated.sh" && grep -q "shape_spaced" "$loader_dir/shapes_isolated.sh"; then
+    pass "the loader finds the function of every header shape"
+else
+    fail "the loader finds the function of every header shape" "a requested function is missing"
+fi
+
+# The patterns of the header are computed once: the extraction and the
+# check of isolation read the same ones, so a change of the grammar is
+# made in one place and the two uses cannot drift apart.
+pattern_count="$(grep -cE '^[[:space:]]*own_pattern=' "$TOOLING_TESTS_SCRIPT" || true)"
+if [ "$pattern_count" = "1" ]; then
+    pass "the loader computes the patterns of the header once"
+else
+    fail "the loader computes the patterns of the header once" "it computes them $pattern_count times"
+fi
+
+rm -rf "$loader_dir"
+
+rm -rf "$stop_dir"
 
 # ============================================================
 rm -rf "$stub_bin" "$no_pnpm_dir"
