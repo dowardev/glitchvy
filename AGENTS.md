@@ -32,7 +32,7 @@ The chains, from the strongest source to the weakest:
 
 The rules that come with them:
 
-- The file of the mode decides, and **each side names its mode in its own
+- The file of the mode can decide, and **each side names its mode in its own
   way**: the SPA takes the mode of Vite (`--mode=production`, or the mode of
   the command), and the API takes the mode of artisan (`--env=production`), of
   the environment (`APP_ENV=production`) or of the generic file of the backend

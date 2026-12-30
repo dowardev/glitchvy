@@ -83,7 +83,7 @@ php artisan serve --port=9001   # → http://localhost:9001
 ```
 
 `BACK_PORT` is mapped to the `SERVER_PORT` that `artisan serve` reads. The
-port of the SPA (`FRONT_PORT`, declared in `front/.env.development`) and the
+port of the SPA (`FRONT_PORT`, that the file of the mode can declare) and the
 port of the API share one model, so the allowlists of the API name the
 origin the SPA really serves. See [the ports of the development](../README.md#the-ports-of-the-development).
 
