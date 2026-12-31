@@ -92,11 +92,65 @@ describe('the ports of the development', () => {
     ])
   })
 
+  it('reports every name of the model of the ports that a file holds', () => {
+    writeEnv(frontDir, '.env', 'SERVER_PORT=6200\nBACK_PORT=6100\n')
+    writeEnv(backDir, '.env', 'FRONT_PORT=6000\n')
+
+    const resolved = resolve()
+
+    // The name of the port of the backend in the shell: no file declares
+    // it, so a file that holds it decides nothing.
+    const backPort = resolved.ignored.filter((entry) => entry.name === 'BACK_PORT')
+
+    expect(backPort.map((entry) => entry.file)).toEqual(['front/.env'])
+    expect(backPort[0]?.reason).toBe(
+      'the model of the ports owns it: only the shell declares the backend port',
+    )
+
+    // The port of the backend, declared in a file of the frontend: the
+    // file of the mode of the backend holds nothing, so the default of
+    // Laravel decides it.
+    const serverPort = resolved.ignored.filter((entry) => entry.name === 'SERVER_PORT')
+
+    expect(serverPort.map((entry) => entry.file)).toEqual(['front/.env'])
+    expect(serverPort[0]?.reason).toBe(
+      'the port of the backend is decided by the default of Laravel',
+    )
+
+    // The port of the frontend, declared in a file of the backend: the
+    // file of the mode of the frontend holds nothing, so the default of
+    // Ionic decides it.
+    const frontPort = resolved.ignored.filter((entry) => entry.name === 'FRONT_PORT')
+
+    expect(frontPort.map((entry) => entry.file)).toEqual(['back/.env'])
+    expect(frontPort[0]?.reason).toBe(
+      'the port of the frontend is decided by the default of Ionic',
+    )
+  })
+
+  it('names the file of the mode that decides the port', () => {
+    writeEnv(frontDir, '.env.development', 'FRONT_PORT=8100\n')
+    writeEnv(backDir, '.env.development', 'SERVER_PORT=8000\n')
+    writeEnv(frontDir, '.env', 'FRONT_PORT=6000\nSERVER_PORT=6200\n')
+
+    const resolved = resolve()
+
+    const frontPort = resolved.ignored.filter((entry) => entry.name === 'FRONT_PORT')
+
+    expect(frontPort.map((entry) => entry.file)).toEqual(['front/.env'])
+    expect(frontPort[0]?.reason).toBe('the port is declared in front/.env.development')
+
+    const serverPort = resolved.ignored.filter((entry) => entry.name === 'SERVER_PORT')
+
+    expect(serverPort.map((entry) => entry.file)).toEqual(['front/.env'])
+    expect(serverPort[0]?.reason).toBe('the port is declared in back/.env.development')
+  })
+
   it('resolves the backend port with the chain of the issue', () => {
     writeEnv(backDir, '.env', 'SERVER_PORT=4100\n')
     writeEnv(backDir, '.env.development', 'SERVER_PORT=4000\n')
 
-    // The generic file is the fallback of the model.
+    // The file of the mode decides.
     expect(resolve().back.resolution.port).toBe(4000)
     expect(resolve().back.resolution.source).toBe('mode-file')
 
@@ -108,10 +162,16 @@ describe('the ports of the development', () => {
       resolve({ BACK_PORT: '4300', SERVER_PORT: '4200' }).back.resolution.port,
     ).toBe(4300)
 
-    // Without a file of the mode, the generic file decides.
+    // Without a file of the mode, the generic file decides nothing
+    // (GitHub issue #63): the default of Laravel decides.
     rmSync(join(backDir, '.env.development'))
-    expect(resolve().back.resolution.port).toBe(4100)
-    expect(resolve().back.resolution.source).toBe('generic-file')
+    expect(resolve().back.resolution.port).toBe(8000)
+    expect(resolve().back.resolution.source).toBe('default')
+
+    // The declaration of the generic file is reported as ignored.
+    const ignored = resolve().ignored.filter((entry) => entry.name === 'SERVER_PORT')
+
+    expect(ignored.map((entry) => entry.file)).toContain('back/.env')
 
     // Without any file, the default of Laravel decides.
     rmSync(join(backDir, '.env'))

@@ -3,10 +3,16 @@
 import vue from '@vitejs/plugin-vue'
 import { fileURLToPath } from 'node:url'
 import { dirname, resolve } from 'node:path'
-import { defineConfig, loadEnv, type ViteDevServer } from 'vite'
+import { defineConfig, type ViteDevServer } from 'vite'
 
 import { backendEnvMode, envModeName } from './config/envMode.ts'
 import { portReport, resolveDevPorts } from './config/devPorts.ts'
+import {
+  envVarReport,
+  envVarValue,
+  publishFrontendEnv,
+  resolveFrontendEnv,
+} from './config/envVars.ts'
 import {
   publishFrontendPublication,
   readBackendPublication,
@@ -112,26 +118,40 @@ function devRuntimePublication(options: { repoRoot: string }) {
 
 // https://vitejs.dev/config/
 export default defineConfig(({ mode }) => {
-  const env = loadEnv(mode, process.cwd(), '')
+  // The shell of the run, taken before the model publishes anything: the
+  // shell wins over every file, and a value that the model publishes is
+  // not a value that the developer wrote.
+  const shell = { ...process.env }
 
-  // The model of the development ports (GitHub issue #62): one file per
-  // mode decides the port, the shell overrides the file for one run, and
-  // the dev server, the proxy, the stop script and the documentation read
-  // the port through the same resolver.
-  //
-  // The frontend port comes from `front/.env.<mode>` (the shell overrides
-  // it with FRONT_PORT). The backend port is resolved with the same model
-  // the backend server uses, so the proxy can never point at a different
-  // port than the one the server is actually listening on.
+  // The mode of the frontend: the mode of the command line, and the mode
+  // of the development when the command line names none.
   const frontMode = envModeName(mode) ?? 'development'
-  const backMode = backendEnvMode({ appEnv: process.env.APP_ENV, backDir })
+
+  // The variables of the frontend (GitHub issue #63): the file of the
+  // mode decides them and the shell overrides them for one run. The
+  // generic file and the local variants never decide: their declarations
+  // are reported as ignored.
+  const frontendEnv = resolveFrontendEnv({
+    dir: __dirname,
+    mode: frontMode,
+    shell,
+    repoRoot,
+  })
+
+  // The variables reach the application through the environment of the
+  // process: Vite loads no env file of its own (see `envDir` below), so it
+  // reads them from there.
+  publishFrontendEnv(frontendEnv.vars)
+
+  // The mode of the backend, as its own console sees it.
+  const backMode = backendEnvMode({ appEnv: shell.APP_ENV })
 
   // The publication of the running backend: it names the mode and the
   // port that the server really uses, so the proxy follows it even when
   // the command line of the backend named a port that the files do not.
   const backendPublication = readBackendPublication({
     repoRoot,
-    shell: process.env,
+    shell,
   })
 
   const { front, back, proxy, ignored } = resolveDevPorts({
@@ -140,7 +160,7 @@ export default defineConfig(({ mode }) => {
     backDir,
     frontMode,
     backMode,
-    shell: process.env,
+    shell,
     argv: process.argv,
     backendPublication,
   })
@@ -153,7 +173,7 @@ export default defineConfig(({ mode }) => {
     backDir,
     frontMode,
     backMode,
-    shell: process.env,
+    shell,
     argv: process.argv,
     backendPublication: null,
   }).proxy.target
@@ -166,6 +186,9 @@ export default defineConfig(({ mode }) => {
       return proxy.target
     }
 
+    // The runtime channel is read live: a publication can appear (or
+    // change) while the dev server runs, and the target of the model is
+    // the one that answers when the publication decides nothing.
     const published = readBackendPublication({
       repoRoot,
       shell: process.env,
@@ -178,12 +201,25 @@ export default defineConfig(({ mode }) => {
     for (const line of portReport({ front, back, proxy, ignored })) {
       console.log(line)
     }
+
+    for (const line of envVarReport(frontendEnv.ignored)) {
+      console.log(line)
+    }
   }
 
   return {
+    // Vite loads env files on its own (`.env`, `.env.local`,
+    // `.env.[mode]`, `.env.[mode].local`), and no configuration can
+    // narrow that list to the file of the mode. The loading is turned off
+    // here and the variables are resolved by the model instead
+    // (`config/envVars.ts`): the generic file and the local variants
+    // never decide, and the file of the mode does.
+    envDir: false,
     plugins: [
       vue(),
-      contentSecurityPolicy(env.VITE_GLITCHVY_CSP_CONNECT_SRC || "'self'"),
+      contentSecurityPolicy(
+        envVarValue(frontendEnv.vars, 'VITE_GLITCHVY_CSP_CONNECT_SRC') || "'self'",
+      ),
       devRuntimePublication({ repoRoot }),
     ],
     resolve: {

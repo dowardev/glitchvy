@@ -37,22 +37,22 @@ describe('the mode of the command line', () => {
 })
 
 /**
- * The mode of the backend (GitHub issue #62).
+ * The mode of the backend (GitHub issue #62 and #63).
  */
 describe('the mode of the backend', () => {
-  it('reads the mode of the generic file when nothing else names it', () => {
+  it('reads the mode of the environment and defaults to the development', () => {
     const backDir = mkdtempSync(join(tmpdir(), 'glitchvy-back-'))
 
     try {
       writeFileSync(join(backDir, '.env'), 'APP_ENV=production\n')
 
-      // The generic file is the file that Laravel always loads, so the
-      // mode it declares is the mode the API really runs in, and the
-      // frontend follows it: the proxy points at the port that API uses.
-      expect(backendEnvMode({ backDir })).toBe('production')
+      // The generic file never decides anything (GitHub issue #63): the
+      // file of the mode is the file that decides, so a file that does
+      // not decide cannot name the file that does.
+      expect(backendEnvMode({})).toBe('development')
 
       // The shell overrides it for one run, like every other source.
-      expect(backendEnvMode({ appEnv: 'staging', backDir })).toBe('staging')
+      expect(backendEnvMode({ appEnv: 'staging' })).toBe('staging')
     } finally {
       rmSync(backDir, { recursive: true, force: true })
     }
