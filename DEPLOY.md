@@ -63,19 +63,26 @@ On your **machine**:
 
 `setup.sh` is a **helper**, not the only path. The server env file belongs to
 the operator: the deploy never writes it, and it never caches the config, so
-editing the `.env` by hand takes effect on the next request.
+editing the env file of the mode by hand takes effect on the next request.
+On the server the mode is `production`, so the file is `back/.env.production`.
 
 ```bash
 # 1. The env file (owner-only permissions)
-scp -P 65002 back/.env u902881280@195.179.236.189:/home/u902881280/public_html/subdomains/glitchvy/back/.env
-ssh -p 65002 u902881280@195.179.236.189 "chmod 600 /home/u902881280/public_html/subdomains/glitchvy/back/.env"
+scp -P 65002 back/.env.production u902881280@195.179.236.189:/home/u902881280/public_html/subdomains/glitchvy/back/.env.production
+ssh -p 65002 u902881280@195.179.236.189 "chmod 600 /home/u902881280/public_html/subdomains/glitchvy/back/.env.production"
 
 # 2. The application key
-ssh -p 65002 u902881280@195.179.236.189 "cd /home/u902881280/public_html/subdomains/glitchvy/back && php artisan key:generate"
+ssh -p 65002 u902881280@195.179.236.189 "cd /home/u902881280/public_html/subdomains/glitchvy/back && php artisan key:generate --env=production"
 
 # 3. The migrations
-ssh -p 65002 u902881280@195.179.236.189 "cd /home/u902881280/public_html/subdomains/glitchvy/back && php artisan migrate --force"
+ssh -p 65002 u902881280@195.179.236.189 "cd /home/u902881280/public_html/subdomains/glitchvy/back && php artisan migrate --force --env=production"
 ```
+
+Every artisan command that runs on the server carries the mode of the
+production explicitly (`--env=production`): the mode names the file that the
+application reads, and a one-shot shell does not inherit the mode of the web
+process. The persistent web process takes its mode from the host itself (see
+"The persistent web process defines the mode, not the deploy" below).
 
 `setup.sh` does all of that in one guided run, and it also creates the admin
 user and runs the health checks. Use whichever path fits.
@@ -98,7 +105,7 @@ cd /home/u902881280/public_html/subdomains/glitchvy/front
 What it does:
 
 1. Checks the prerequisites (PHP version, Composer, Node/pnpm).
-2. Creates `back/.env` from `back/.env.production.example` (backing up the previous one) and asks for:
+2. Creates `back/.env.production` from `back/.env.production.example` (backing up the previous one) and asks for:
    - app name, backend URL (`APP_URL`) and admin SPA URL (`FRONTEND_URL`);
    - the database (`mysql` — the default — or `sqlite`);
    - the mail settings. The `GLITCHVY_*` tunables (retention, storage disk, rate limit) are not asked for: they keep the defaults of `config/glitchvy.php`.
@@ -179,7 +186,43 @@ cp front/.env.production.example front/.env.production
 # edit front/.env.production (VITE_GLITCHVY_API_URL, VITE_GLITCHVY_CSP_CONNECT_SRC)
 ```
 
-The deploy script builds the SPA with `pnpm --filter glitchvy-admin build` from the monorepo root, so `front/.env.production` is picked up automatically. The build runs through `scripts/deploy/build-frontend.sh`, which moves the development env files aside while it runs: Vite loads them in every mode, so a developer's local file would otherwise be baked into the published bundle.
+The deploy script builds the SPA with `pnpm --filter glitchvy-admin build` from the monorepo root, so `front/.env.production` is picked up automatically. The build runs through `scripts/deploy/build-frontend.sh`, which builds with the file of the mode only: the generic file and the local variants never decide anything, so they stay where they are, and the variables that the shell exports are cleared for the build, because the shell wins over the files everywhere else.
+
+### The env files of the server and the modes of the deploy
+
+The server reads the env file of its mode: `back/.env.production`. The
+generic file and the local variants are not read by the server anymore.
+
+**The manual artifact excludes EVERY `.env*` file.** The exclusion is a
+wildcard (`.env*` in `BACKEND_ARTIFACT_EXCLUDES`, see
+`scripts/deploy/deploy.conf.example`), so the tarball that
+`scripts/deploy/deploy.sh` builds carries **no env file at all**: neither
+the runtime files nor the templates of the modes. Because of that,
+`scripts/deploy/deploy.sh` uploads the templates of the modes explicitly,
+one by one, after the artifact is prepared (the step that leaves the
+server ready for `setup.sh`): `back/.env.development.example`,
+`back/.env.production.example` and `back/.env.testing.example` travel as
+individual uploads, never inside the artifact.
+
+**The deploy fails when the env file of the mode is missing at the
+target.** `scripts/deploy/deploy.sh` verifies `back/.env.production` at the
+remote target **before** it extracts the release over the live tree: a
+release without that file leaves the server without its configuration, so
+the deploy stops with an error that names the missing file and the target.
+Create the file at the target (with `setup.sh`, or by hand) and deploy
+again.
+
+**The persistent web process defines the mode, not the deploy.** The
+artisan commands of the deploy carry `--env=production` explicitly, and
+the one-shot shells of the deploy export `APP_ENV=production` for the
+commands they run. Neither of the two reaches the persistent web
+process: the PHP-FPM pool of the host is a separate process, started by
+the host and not by the deploy. Define `APP_ENV=production` in the
+configuration of the host itself — the pool of PHP-FPM (its
+`env[APP_ENV] = production` directive) or the vhost of the site (a
+`SetEnv APP_ENV production` of the host) — so every request of the
+application reads `back/.env.production`. The repository does not carry
+that configuration: the host owns it.
 
 ---
 
@@ -234,7 +277,7 @@ The migrations are **not** reverted automatically: check the release notes befor
 
 ## 5. Configuration reference
 
-### `back/.env` (server)
+### `back/.env.production` (server)
 
 | Variable | Meaning |
 | --- | --- |
@@ -281,8 +324,8 @@ The migrations are **not** reverted automatically: check the release notes befor
 # Create the first project and its API key (the SDK needs the key)
 ssh -p 65002 u902881280@195.179.236.189 \
   "cd /home/u902881280/public_html/subdomains/glitchvy/back && \
-   php artisan glitchvy:create-project --name='My app' && \
-   php artisan glitchvy:create-api-key --name='default'"
+   php artisan glitchvy:create-project --name='My app' --env=production && \
+   php artisan glitchvy:create-api-key --name='default' --env=production"
 
 # Then point the SDK at the ingestion endpoint
 # import { initErrorReporter } from '@dowardev/glitchvy'
@@ -305,8 +348,16 @@ The sqlite file must exist and be writable by the web server: `touch back/databa
 **CORS errors in the browser.**
 `CORS_ALLOWED_ORIGINS` must contain the exact SPA origin (scheme + host + port).
 
-**The deploy uploads the previous `.env`.**
-The artifact excludes every `.env*` file. If a real `.env` reaches the server, remove it and re-deploy: `rm back/.env` on the server.
+**The deploy uploads the previous env file.**
+The CI artifact excludes the env files of the runtime (`.env`,
+`.env.local`, `.env.development`, `.env.production`, `.env.testing` and
+the local variants) and keeps the templates of the modes. The manual
+artifact of `scripts/deploy/deploy.sh` excludes EVERY `.env*` file (the
+wildcard of `scripts/deploy/deploy.conf.example`), so it carries no
+template either: the deploy uploads the templates of the modes
+explicitly, one by one, after the artifact is prepared. If a real env
+file reaches the server, remove it and re-deploy: `rm back/.env.production`
+on the server.
 
 **`corepack` fails to download pnpm.**
 Install pnpm with npm instead: `npm i -g pnpm@11.3.0`.
