@@ -179,6 +179,25 @@ describe('the ports of the development', () => {
     expect(resolve().back.resolution.source).toBe('default')
   })
 
+  it('points the proxy at the port that the backend takes when a generic file declares another one', () => {
+    // The generic file declares a port that the backend ignores, because
+    // the file of the mode is the file that decides on that side too
+    // (GitHub issue #63). The proxy follows the same port that the API
+    // takes, so the two of them never disagree.
+    writeEnv(backDir, '.env', 'SERVER_PORT=4100\n')
+
+    const resolved = resolve()
+
+    expect(resolved.back.resolution.port).toBe(8000)
+    expect(resolved.back.resolution.source).toBe('default')
+    expect(resolved.proxy.target).toBe('http://localhost:8000')
+    expect(resolved.proxy.source).toBe('resolved-backend-port')
+
+    const ignored = resolved.ignored.filter((entry) => entry.name === 'SERVER_PORT')
+
+    expect(ignored.map((entry) => entry.file)).toContain('back/.env')
+  })
+
   it('lets an invalid value decide nothing', () => {
     writeEnv(backDir, '.env.development', 'SERVER_PORT=4000\n')
 

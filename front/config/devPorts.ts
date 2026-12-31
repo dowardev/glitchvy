@@ -306,6 +306,12 @@ export function resolveFrontPort(params: {
  * The generic env file is not a source anymore (GitHub issue #63): the
  * file of the mode is the file that decides, and a declaration of the
  * generic file is reported as ignored.
+ *
+ * The backend applies the same chain (back/bootstrap/env-port.php), and
+ * the generic file decides nothing on that side either: the API that runs
+ * and the proxy that points at it never disagree about the port because
+ * of the generic file. The publication of the running backend is what
+ * knows a mode or a port that only the command line of the backend names.
  */
 export function resolveBackPort(params: {
   shell: Record<string, string | undefined>
