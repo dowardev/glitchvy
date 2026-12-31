@@ -356,8 +356,12 @@ artifact of `scripts/deploy/deploy.sh` excludes EVERY `.env*` file (the
 wildcard of `scripts/deploy/deploy.conf.example`), so it carries no
 template either: the deploy uploads the templates of the modes
 explicitly, one by one, after the artifact is prepared. If a real env
-file reaches the server, remove it and re-deploy: `rm back/.env.production`
-on the server.
+file reaches the server, remove that file and re-deploy — but never
+`back/.env.production`: that file is the runtime input of the server and
+the deploy refuses to proceed without it. The file to remove is the
+obsolete generic one of the previous layout (`rm back/.env` on the
+server); the file of the mode stays, and the deploy stops with an error
+that names it when it is missing.
 
 **`corepack` fails to download pnpm.**
 Install pnpm with npm instead: `npm i -g pnpm@11.3.0`.
