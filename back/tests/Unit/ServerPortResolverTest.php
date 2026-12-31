@@ -364,6 +364,24 @@ class ServerPortResolverTest extends TestCase
         $this->assertSame('development', glitchvy_env_mode($this->fixtureDir.'/back'));
     }
 
+    public function test_the_presence_of_the_file_of_another_mode_does_not_select_it(): void
+    {
+        // The file of the production mode does not name the mode: only the
+        // option of the console and the environment name it. An application
+        // that finds no mode reads the file of the development mode, and
+        // says that it does not exist, instead of reading the file of
+        // another mode that happens to be there.
+        $this->writeEnv('back', '.env.production', "APP_ENV=production\n");
+
+        $this->assertSame('development', glitchvy_env_mode($this->fixtureDir.'/back'));
+
+        $notice = glitchvy_env_mode_file_notice($this->fixtureDir.'/back', 'development');
+
+        $this->assertNotNull($notice);
+        $this->assertStringContainsString('.env.development', $notice);
+        $this->assertStringNotContainsString('.env.production', $notice);
+    }
+
     public function test_the_application_reads_the_file_of_the_mode(): void
     {
         // Laravel loads the generic env file when nothing says otherwise,
