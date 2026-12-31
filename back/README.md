@@ -24,7 +24,7 @@ Sentry-like error reporting SaaS server built with Laravel 13+. Multi-tenant, AP
 ```bash
 cd back
 composer install
-cp .env.example .env
+cp .env.development.example .env.development
 php artisan key:generate
 php artisan migrate
 php artisan db:seed  # creates admin@glitchvy.app user
@@ -32,7 +32,12 @@ php artisan db:seed  # creates admin@glitchvy.app user
 
 ## Configuration
 
-Key environment variables (see `.env.example`):
+The env file of the mode is the file that the server reads: `back/.env.development`
+in development, `back/.env.production` in production. The generic file
+(`back/.env`) and the local variants never decide anything: a declaration they
+hold is reported as ignored, and its value is never printed.
+
+Key environment variables (see `.env.development.example`):
 
 | Variable | Description | Default |
 |----------|-------------|---------|
