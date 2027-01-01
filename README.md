@@ -193,7 +193,12 @@ BACK_PORT=9000 FRONT_PORT=8101 pnpm dev:admin   # the proxy follows 9000
   `development` when nothing names one. The generic file (`.env`) and the
   local variants (`.env.local`, `.env.development.local`) never decide
   anything, on either side: a declaration they hold is reported as
-  ignored, never applied silently, and its value is never printed.
+  ignored when it disagrees with the source that decides, and a
+  declaration that holds the same value is not reported, because nothing
+  is displaced. A declaration is never applied silently, and the value of
+  an ignored declaration is never printed. The model of the ports is the
+  exception: it reports every declaration of a port in a file that never
+  decides it, and it prints the value that the declaration holds.
 - The shell wins over every file, for one run. An empty value counts as
   absent.
 - The `--port` of the command line wins over the shell and over the files:

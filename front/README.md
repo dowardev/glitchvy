@@ -72,7 +72,11 @@ cp .env.development.example .env.development
 
 The generic file (`front/.env`) and the local variants (`.env.local`,
 `.env.<mode>.local`) never decide anything: a declaration they hold is
-reported as ignored, and its value is never printed.
+reported as ignored when it disagrees with the source that decides, and a
+declaration that holds the same value is not reported, because nothing is
+displaced. The value of an ignored declaration is never printed, with one
+exception: the model of the ports reports every declaration of a port in a
+file that never decides it, and prints the value that the declaration holds.
 
 | Variable | Default | Description |
 |----------|---------|-------------|
