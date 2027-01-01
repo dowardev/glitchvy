@@ -177,7 +177,11 @@ jobs:
             --exclude='node_modules' \
             --exclude='vendor' \
             --exclude='.env' \
-            --exclude='.env.*' \
+            --exclude='.env.local' \
+            --exclude='.env.development' \
+            --exclude='.env.production' \
+            --exclude='.env.testing' \
+            --exclude='.env.*.local' \
             --exclude='storage/logs/*' \
             --exclude='storage/app/*' \
             --exclude='storage/framework/cache/*' \
@@ -223,7 +227,7 @@ jobs:
             mkdir -p storage/framework/views storage/framework/cache/data storage/framework/sessions storage/app/private &&
             chmod -R 775 storage bootstrap/cache &&
             composer install --no-dev --optimize-autoloader --no-interaction &&
-            php artisan route:cache &&
+            php artisan --env=production route:cache &&
             rm /tmp/backend.tar.gz
           "
 
@@ -420,13 +424,13 @@ jobs:
             "$SSH_USER@$SSH_HOST" "
             set -e
             cd $DEPLOY_PATH_BACKEND
-            PENDING=\$(php artisan migrate --pretend --force --no-ansi 2>/dev/null) || {
+            PENDING=\$(php artisan --env=production migrate --pretend --force --no-ansi 2>/dev/null) || {
               echo 'Cannot read the pending migrations (migrate --pretend failed).' >&2
               exit 1
             }
             echo 'Pending migrations:'
             echo \"\$PENDING\"
-            php artisan migrate --force
+            php artisan --env=production migrate --force
           "
 
   # ============================================================
@@ -530,7 +534,11 @@ jobs:
             --exclude='node_modules' \
             --exclude='vendor' \
             --exclude='.env' \
-            --exclude='.env.*' \
+            --exclude='.env.local' \
+            --exclude='.env.development' \
+            --exclude='.env.production' \
+            --exclude='.env.testing' \
+            --exclude='.env.*.local' \
             --exclude='storage/logs/*' \
             --exclude='storage/app/*' \
             --exclude='storage/framework/cache/*' \
@@ -576,7 +584,7 @@ jobs:
             mkdir -p storage/framework/views storage/framework/cache/data storage/framework/sessions storage/app/private &&
             chmod -R 775 storage bootstrap/cache &&
             composer install --no-dev --optimize-autoloader --no-interaction &&
-            php artisan route:cache &&
+            php artisan --env=production route:cache &&
             rm /tmp/backend-rollback.tar.gz
           "
 
@@ -592,7 +600,7 @@ jobs:
             set -e
             test -f $DEPLOY_PATH_BACKEND/public/index.php &&
             cd $DEPLOY_PATH_BACKEND &&
-            php artisan --version
+            php artisan --version --env=production
           "
 
   # ============================================================

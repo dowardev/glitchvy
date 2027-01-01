@@ -10,7 +10,7 @@
 #
 # Usage:
 #   ./setup.sh                     # interactive setup
-#   ./setup.sh --dev               # development mode (.env.development.example)
+#   ./setup.sh --dev               # development mode (the env file of the mode)
 #   ./setup.sh --non-interactive   # unattended (requires GLITCHVY_* env vars)
 #   ./setup.sh --no-backup         # do not back up existing .env files
 #   ./setup.sh --skip-front-build  # do not build the admin SPA
@@ -275,7 +275,7 @@ Usage: $0 [OPTIONS]
 Glitchvy setup script for the Laravel backend (back/) and the admin SPA (front/).
 
 Options:
-  --dev               Development mode (.env.development.example)
+  --dev               Development mode (the env file of the mode: .env.development)
   --non-interactive   Non-interactive mode (requires GLITCHVY_* env vars)
   --no-backup         Skip backups of existing files
   --skip-front-build  Skip the frontend build step
@@ -293,6 +293,10 @@ EOF
     exit 0
 }
 
+# The mode of the run decides the name of the env files (GitHub issue #63).
+# The file of the mode is the file that the server reads: the generic file
+# (.env) does not decide anything anymore, so the installer writes the file
+# of the mode and never the generic one.
 while [ $# -gt 0 ]; do
     case "$1" in
         --dev) DEV_MODE=true; shift ;;
@@ -303,6 +307,18 @@ while [ $# -gt 0 ]; do
         *) log_error "Unknown option: $1"; usage; exit 2 ;;
     esac
 done
+
+# The mode is known after the options are read, so the name of the files
+# follows the run and not the order of the lines.
+if [ "$DEV_MODE" = true ]; then
+    BACK_MODE="development"
+    FRONT_MODE="development"
+else
+    BACK_MODE="production"
+    FRONT_MODE="production"
+fi
+BACK_ENV_NAME=".env.${BACK_MODE}"
+FRONT_ENV_NAME=".env.${FRONT_MODE}"
 
 # The env files this run touched. A failure leaves a half written file,
 # and the next run reads that file as the previous values, so the partial
@@ -402,22 +418,16 @@ configure_backend() {
 
     cd "$BACK_DIR"
 
-    local example_file=""
-    if [ "$DEV_MODE" = true ]; then
-        example_file=".env.development.example"
-    else
-        example_file=".env.production.example"
-    fi
+    # The template of the mode is the only template: the generic one
+    # (back/.env.example) does not exist anymore (GitHub issue #63), so
+    # there is nothing to fall back to.
+    local example_file=".env.${BACK_MODE}.example"
+    local target_file="$BACK_ENV_NAME"
 
     if [ ! -f "$example_file" ]; then
-        log_warn "Backend example file not found: $example_file, trying .env.example"
-        if [ -f ".env.example" ]; then
-            example_file=".env.example"
-        else
-            log_error "Backend: no example file found (tried $example_file and .env.example)"
-            log_error "Restore it from the repository (it is tracked in git) or re-run the deploy to upload the templates."
-            exit 6
-        fi
+        log_error "Backend: the template of the mode is missing: $example_file"
+        log_error "Restore it from the repository (it is tracked in git) or re-run the deploy to upload the templates."
+        exit 6
     fi
 
     # Preserve the existing values so a re-run after a mid-way failure does not
@@ -426,31 +436,59 @@ configure_backend() {
     local prev_app_name prev_app_url prev_frontend_url prev_app_env prev_app_debug
     local prev_db_connection prev_db_host prev_db_port prev_db_database prev_db_username prev_db_password
     local prev_mail_host prev_mail_username prev_mail_password prev_mail_from_address
-    if [ -f ".env" ]; then
-        prev_app_name="$(unquote_env_val "$(get_env_default APP_NAME ".env")")"
-        prev_app_url="$(unquote_env_val "$(get_env_default APP_URL ".env")")"
-        prev_frontend_url="$(unquote_env_val "$(get_env_default FRONTEND_URL ".env")")"
-        prev_app_env="$(unquote_env_val "$(get_env_default APP_ENV ".env")")"
-        prev_app_debug="$(unquote_env_val "$(get_env_default APP_DEBUG ".env")")"
-        prev_db_connection="$(unquote_env_val "$(get_env_default DB_CONNECTION ".env")")"
-        prev_db_host="$(unquote_env_val "$(get_env_default DB_HOST ".env")")"
-        prev_db_port="$(unquote_env_val "$(get_env_default DB_PORT ".env")")"
-        prev_db_database="$(unquote_env_val "$(get_env_default DB_DATABASE ".env")")"
-        prev_db_username="$(unquote_env_val "$(get_env_default DB_USERNAME ".env")")"
-        prev_db_password="$(unquote_env_val "$(get_env_default DB_PASSWORD ".env")")"
-        prev_mail_host="$(unquote_env_val "$(get_env_default MAIL_HOST ".env")")"
-        prev_mail_username="$(unquote_env_val "$(get_env_default MAIL_USERNAME ".env")")"
-        prev_mail_password="$(unquote_env_val "$(get_env_default MAIL_PASSWORD ".env")")"
-        prev_mail_from_address="$(unquote_env_val "$(get_env_default MAIL_FROM_ADDRESS ".env")")"
+    local legacy_app_key
+
+    # The file of the mode is the file that the server reads, so the values
+    # of a re-run come from it. An install that predates the migration keeps
+    # its answers in the generic file: they are read once, as the defaults of
+    # the prompts, and the installer says so, because the generic file is
+    # not read by the server anymore (GitHub issue #63).
+    local previous_file="$target_file"
+    if [ ! -f "$target_file" ] && [ -f ".env" ]; then
+        previous_file=".env"
+        log_warn "The generic file .env is not read by the server anymore: its values are used once, as the defaults of this run, and the answers are written to $target_file"
     fi
 
-    env_backup="$(backup_file ".env" | tail -1)"
-    if [ ! -f ".env" ]; then
-        cp "$example_file" ".env"
-        restrict_env_permissions ".env" || die $?
-        remember_env_file ".env" ""
+    if [ -f "$previous_file" ]; then
+        prev_app_name="$(unquote_env_val "$(get_env_default APP_NAME "$previous_file")")"
+        prev_app_url="$(unquote_env_val "$(get_env_default APP_URL "$previous_file")")"
+        prev_frontend_url="$(unquote_env_val "$(get_env_default FRONTEND_URL "$previous_file")")"
+        prev_app_env="$(unquote_env_val "$(get_env_default APP_ENV "$previous_file")")"
+        prev_app_debug="$(unquote_env_val "$(get_env_default APP_DEBUG "$previous_file")")"
+        prev_db_connection="$(unquote_env_val "$(get_env_default DB_CONNECTION "$previous_file")")"
+        prev_db_host="$(unquote_env_val "$(get_env_default DB_HOST "$previous_file")")"
+        prev_db_port="$(unquote_env_val "$(get_env_default DB_PORT "$previous_file")")"
+        prev_db_database="$(unquote_env_val "$(get_env_default DB_DATABASE "$previous_file")")"
+        prev_db_username="$(unquote_env_val "$(get_env_default DB_USERNAME "$previous_file")")"
+        prev_db_password="$(unquote_env_val "$(get_env_default DB_PASSWORD "$previous_file")")"
+        prev_mail_host="$(unquote_env_val "$(get_env_default MAIL_HOST "$previous_file")")"
+        prev_mail_username="$(unquote_env_val "$(get_env_default MAIL_USERNAME "$previous_file")")"
+        prev_mail_password="$(unquote_env_val "$(get_env_default MAIL_PASSWORD "$previous_file")")"
+        prev_mail_from_address="$(unquote_env_val "$(get_env_default MAIL_FROM_ADDRESS "$previous_file")")"
+    fi
+
+    env_backup="$(backup_file "$target_file" | tail -1)"
+    if [ ! -f "$target_file" ]; then
+        cp "$example_file" "$target_file"
+        restrict_env_permissions "$target_file" || die $?
+        remember_env_file "$target_file" ""
+        # An installation that predates the migration keeps its application
+        # key in the generic file. The file of the mode is the file that the
+        # server reads (GitHub issue #63), so the key moves with it: a
+        # generated key would invalidate every session, every encrypted
+        # column and every password hash of the installation.
+        # The value is a secret: it is copied without ever being printed,
+        # and the generic file keeps its own content on disk.
+        legacy_app_key=""
+        if [ -f ".env" ]; then
+            legacy_app_key="$(unquote_env_val "$(get_env_default APP_KEY ".env")")"
+        fi
+        if [ -n "$legacy_app_key" ]; then
+            sed_set "$target_file" "APP_KEY" "$legacy_app_key" || die $?
+            log_info "The APP_KEY of the generic file was preserved in $target_file (its value is not shown)"
+        fi
     else
-        remember_env_file ".env" "$env_backup"
+        remember_env_file "$target_file" "$env_backup"
     fi
 
     local app_name app_url frontend_url app_env app_debug env_backup
@@ -473,7 +511,16 @@ configure_backend() {
         app_name="${GLITCHVY_APP_NAME:-${prev_app_name:-$(get_env_default APP_NAME "$example_file" | tr -d '"')}}"
         app_url="$(normalize_url "${GLITCHVY_APP_URL}")"
         frontend_url="$(normalize_url "${GLITCHVY_FRONTEND_URL}")"
-        app_env="${GLITCHVY_APP_ENV:-${prev_app_env:-$(get_env_default APP_ENV "$example_file")}}"
+        # The mode of the run decides the environment of the file: the file
+        # of the mode holds the environment of that mode. A GLITCHVY_APP_ENV
+        # that names another environment is reported and replaced, because
+        # the mode is decided by the name of the file (GitHub issue #63),
+        # never by a declaration.
+        app_env="${GLITCHVY_APP_ENV:-${prev_app_env:-$BACK_MODE}}"
+        if [ "$app_env" != "$BACK_MODE" ]; then
+            log_warn "APP_ENV '$app_env' does not name the mode of this run ($BACK_MODE): the mode is decided by the name of the file ($target_file), so the file holds '$BACK_MODE'"
+            app_env="$BACK_MODE"
+        fi
         app_debug="${GLITCHVY_APP_DEBUG:-${prev_app_debug:-false}}"
         db_connection="${GLITCHVY_DB_CONNECTION}"
         db_host="${GLITCHVY_DB_HOST:-${prev_db_host:-127.0.0.1}}"
@@ -489,8 +536,18 @@ configure_backend() {
         mail_from_address="${GLITCHVY_MAIL_FROM_ADDRESS:-${prev_mail_from_address:-$(get_env_default MAIL_FROM_ADDRESS "$example_file" | tr -d '"')}}"
     else
         local default_app_name default_app_url default_frontend_url default_db_connection
-        default_app_name="${prev_app_name:-$(grep -E "^APP_NAME=" "$example_file" | cut -d= -f2- | tr -d '"' || echo "Glitchvy")}"
-        default_app_url="${prev_app_url:-$(grep -E "^APP_URL=" "$example_file" | cut -d= -f2- || echo "http://localhost:8000")}"
+        # The defaults come from the helper that the script already uses
+        # (GitHub issue #63): the fragile "grep | cut || echo" pipeline
+        # could not reach its fallback, because the status of the pipeline
+        # is the status of the last command.
+        default_app_name="${prev_app_name:-$(unquote_env_val "$(get_env_default APP_NAME "$example_file")")}"
+        default_app_url="${prev_app_url:-$(unquote_env_val "$(get_env_default APP_URL "$example_file")")}"
+        if [ -z "$default_app_name" ]; then
+            default_app_name="Glitchvy"
+        fi
+        if [ -z "$default_app_url" ]; then
+            default_app_url="http://localhost:8000"
+        fi
         # The default of the admin SPA in development is the port of Ionic
         # (8100). The template of the backend declares no FRONTEND_URL, so
         # the default of the model is the one that the prompt offers.
@@ -499,24 +556,25 @@ configure_backend() {
         default_db_connection="${prev_db_connection:-mysql}"
 
         app_name="$(ask "App name" "$default_app_name")"
-        sed_set ".env" "APP_NAME" "$app_name" || die $?
+        sed_set "$target_file" "APP_NAME" "$app_name" || die $?
         while :; do
             app_url="$(ask "App URL (backend)" "$default_app_url")"
             app_url="$(normalize_url "$app_url")" && break
             log_error "URL cannot be empty. Enter something like http://localhost:8000"
         done
-        sed_set ".env" "APP_URL" "$app_url" || die $?
+        sed_set "$target_file" "APP_URL" "$app_url" || die $?
         while :; do
             frontend_url="$(ask "Admin SPA URL (frontend)" "$default_frontend_url")"
             frontend_url="$(normalize_url "$frontend_url")" && break
             log_error "URL cannot be empty. Enter something like http://localhost:8100"
         done
-        sed_set ".env" "FRONTEND_URL" "$frontend_url" || die $?
+        sed_set "$target_file" "FRONTEND_URL" "$frontend_url" || die $?
+        # The mode of the run decides the environment of the file: the file
+        # of the mode holds the environment of that mode.
+        app_env="$BACK_MODE"
         if [ "$DEV_MODE" = true ]; then
-            app_env="local"
             app_debug="true"
         else
-            app_env="production"
             app_debug="false"
         fi
 
@@ -582,68 +640,53 @@ configure_backend() {
     sanctum_stateful_domains="$(echo "$frontend_url" | sed -E 's|^https?://||; s|/.*$||')"
     cors_allowed_origins="$frontend_url"
 
-    sed_set ".env" "APP_NAME" "$app_name" || die $?
-    sed_set ".env" "APP_ENV" "$app_env" || die $?
-    sed_set ".env" "APP_DEBUG" "$app_debug" || die $?
-    sed_set ".env" "APP_URL" "$app_url" || die $?
-    sed_set ".env" "FRONTEND_URL" "$frontend_url" || die $?
-    sed_set ".env" "SANCTUM_STATEFUL_DOMAINS" "$sanctum_stateful_domains" || die $?
-    sed_set ".env" "CORS_ALLOWED_ORIGINS" "$cors_allowed_origins" || die $?
-    sed_set ".env" "DB_CONNECTION" "$db_connection" || die $?
+    sed_set "$target_file" "APP_NAME" "$app_name" || die $?
+    sed_set "$target_file" "APP_ENV" "$app_env" || die $?
+    sed_set "$target_file" "APP_DEBUG" "$app_debug" || die $?
+    sed_set "$target_file" "APP_URL" "$app_url" || die $?
+    sed_set "$target_file" "FRONTEND_URL" "$frontend_url" || die $?
+    sed_set "$target_file" "SANCTUM_STATEFUL_DOMAINS" "$sanctum_stateful_domains" || die $?
+    sed_set "$target_file" "CORS_ALLOWED_ORIGINS" "$cors_allowed_origins" || die $?
+    sed_set "$target_file" "DB_CONNECTION" "$db_connection" || die $?
     if [ "$db_connection" = "mysql" ]; then
-        sed_set ".env" "DB_HOST" "$db_host" || die $?
-        sed_set ".env" "DB_PORT" "$db_port" || die $?
-        sed_set ".env" "DB_DATABASE" "$db_database" || die $?
-        sed_set ".env" "DB_USERNAME" "$db_username" || die $?
-        sed_set ".env" "DB_PASSWORD" "$db_password" || die $?
+        sed_set "$target_file" "DB_HOST" "$db_host" || die $?
+        sed_set "$target_file" "DB_PORT" "$db_port" || die $?
+        sed_set "$target_file" "DB_DATABASE" "$db_database" || die $?
+        sed_set "$target_file" "DB_USERNAME" "$db_username" || die $?
+        sed_set "$target_file" "DB_PASSWORD" "$db_password" || die $?
     else
-        sed_set ".env" "DB_DATABASE" "$db_database" || die $?
+        sed_set "$target_file" "DB_DATABASE" "$db_database" || die $?
     fi
-    sed_set ".env" "MAIL_MAILER" "$mail_mailer" || die $?
-    sed_set ".env" "MAIL_HOST" "$mail_host" || die $?
-    sed_set ".env" "MAIL_PORT" "$mail_port" || die $?
-    sed_set ".env" "MAIL_USERNAME" "$mail_username" || die $?
-    sed_set ".env" "MAIL_PASSWORD" "$mail_password" || die $?
-    sed_set ".env" "MAIL_FROM_ADDRESS" "$mail_from_address" || die $?
+    sed_set "$target_file" "MAIL_MAILER" "$mail_mailer" || die $?
+    sed_set "$target_file" "MAIL_HOST" "$mail_host" || die $?
+    sed_set "$target_file" "MAIL_PORT" "$mail_port" || die $?
+    sed_set "$target_file" "MAIL_USERNAME" "$mail_username" || die $?
+    sed_set "$target_file" "MAIL_PASSWORD" "$mail_password" || die $?
+    sed_set "$target_file" "MAIL_FROM_ADDRESS" "$mail_from_address" || die $?
     # SSO integration (planned, tracked in odd/tasks/deploy-tooling.md):
     # the deploy can carry the SSO credentials so
     # the server env file is ready when the server-side SSO client lands.
     # They are written only when the operator provides them, so nothing
     # unused ends up in the file.
     if [ -n "${GLITCHVY_SSO_URL:-}" ]; then
-        sed_set ".env" "SSO_URL" "$GLITCHVY_SSO_URL" || die $?
+        sed_set "$target_file" "SSO_URL" "$GLITCHVY_SSO_URL" || die $?
     fi
     if [ -n "${GLITCHVY_SSO_CLIENT_ID:-}" ]; then
-        sed_set ".env" "SSO_CLIENT_ID" "$GLITCHVY_SSO_CLIENT_ID" || die $?
+        sed_set "$target_file" "SSO_CLIENT_ID" "$GLITCHVY_SSO_CLIENT_ID" || die $?
     fi
     if [ -n "${GLITCHVY_SSO_CLIENT_SECRET:-}" ]; then
-        sed_set ".env" "SSO_CLIENT_SECRET" "$GLITCHVY_SSO_CLIENT_SECRET" || die $?
+        sed_set "$target_file" "SSO_CLIENT_SECRET" "$GLITCHVY_SSO_CLIENT_SECRET" || die $?
     fi
 
-    # The env file of the mode can decide the port of the backend
-    # (GitHub issue #62): it declares no port in development, so the
+    # The file of the mode is the file that the server reads, and it holds
+    # the port only when the operator declares it (GitHub issue #62): the
     # default of Laravel (8000) decides it, and the shell overrides it for
-    # one run (BACK_PORT=9000 php artisan serve). The generic file can hold
-    # a fallback value, and the local variants never decide a port.
-    if [ "$DEV_MODE" = true ]; then
-        if [ ! -f ".env.development" ]; then
-            cat > ".env.development" <<'ENVEOF'
-# Backend env file of the development mode - Glitchvy Laravel server
-#
-# The port of the backend is NOT declared here:
-# the default of Laravel (8000) decides it. Declare it here to move the
-# backend for good, and the shell overrides it for one run
-# (BACK_PORT=9000 php artisan serve). The option of the command line wins
-# over both (php artisan serve --port=9001).
-# SERVER_PORT=8000
-ENVEOF
-            restrict_env_permissions ".env.development" || die $?
-            remember_env_file ".env.development" ""
-            log_info "Created the env file of the mode: .env.development (the port is the default of Laravel, 8000)"
-        fi
-    fi
+    # one run (BACK_PORT=9000 php artisan serve). The option of the command
+    # line wins over both (php artisan serve --port=9001). The generic file
+    # is not a source anymore (GitHub issue #63).
+    log_info "The env file of the mode is $target_file (the port is the default of Laravel, 8000)"
 
-    restrict_env_permissions ".env" || die $?
+    restrict_env_permissions "$target_file" || die $?
     verify_db_connection "$db_connection"
     log_ok "Backend configured"
     cd "$SCRIPT_DIR"
@@ -657,7 +700,7 @@ verify_db_connection() {
 
     local db_check
     db_check="$(php -r '
-        $env = file_get_contents(".env");
+        $env = file_get_contents($argv[1]);
         $vars = [];
         foreach (explode("\n", $env) as $line) {
             if (preg_match("/^([A-Z_]+)=\"?([^\"]*)\"?/", $line, $m)) {
@@ -698,7 +741,7 @@ verify_db_connection() {
         } catch (\PDOException $e) {
             echo "FAIL:" . $e->getMessage();
         }
-    ' 2>/dev/null || echo "FAIL:Could not run PHP check")"
+    ' "$BACK_ENV_NAME" 2>/dev/null || echo "FAIL:Could not run PHP check")"
 
     local db_check_msg="${db_check#FAIL:}"
     case "$db_check" in
@@ -741,14 +784,18 @@ generate_app_key() {
     log_info "Step $CURRENT_STEP: Generating app key..."
 
     cd "$BACK_DIR"
-    if grep -qE "^APP_KEY=.+" ".env" 2>/dev/null; then
+    # The key lives in the file of the mode: that is the file that the
+    # server reads (GitHub issue #63), and it is the file that
+    # `php artisan key:generate` writes, because the application forces it
+    # before the framework loads any env file.
+    if grep -qE "^APP_KEY=.+" "$BACK_ENV_NAME" 2>/dev/null; then
         log_ok "APP_KEY already set, skipping"
     else
-        php artisan key:generate --force 2>&1 || true
-        if grep -qE "^APP_KEY=base64:" ".env" 2>/dev/null; then
+        php artisan key:generate --force --env="$BACK_MODE" 2>&1 || true
+        if grep -qE "^APP_KEY=base64:" "$BACK_ENV_NAME" 2>/dev/null; then
             log_ok "APP_KEY generated"
         else
-            log_error "APP_KEY generation failed (no key in .env)"
+            log_error "APP_KEY generation failed (no key in $BACK_ENV_NAME)"
             exit 5
         fi
     fi
@@ -769,13 +816,13 @@ migrate_db() {
     # see what the deploy is about to apply.
     # --force: in production Laravel asks for a confirmation and cancels
     # the command without it.
-    if ! pending=$(php artisan migrate --pretend --force --no-ansi 2>/dev/null); then
+    if ! pending=$(php artisan migrate --pretend --force --no-ansi --env="$BACK_MODE" 2>/dev/null); then
         log_error "Cannot read the pending migrations (migrate --pretend failed)"
         exit 5
     fi
     log_info "Pending migrations:"
     printf '%s\n' "$pending" | sed 's/^/    /'
-    php artisan migrate --force || { log_error "Migration failed"; exit 5; }
+    php artisan migrate --force --env="$BACK_MODE" || { log_error "Migration failed"; exit 5; }
     link_storage
     log_ok "Database migrated"
     cd "$SCRIPT_DIR"
@@ -812,7 +859,7 @@ create_admin_user() {
     cd "$BACK_DIR"
 
     local user_count=0
-    user_count="$(php artisan tinker --execute="echo App\\Models\\User::count();" 2>/dev/null | tail -1 | tr -cd '0-9' || echo "0")"
+    user_count="$(php artisan tinker --execute="echo App\\Models\\User::count();" --env="$BACK_MODE" 2>/dev/null | tail -1 | tr -cd '0-9' || echo "0")"
     user_count="${user_count:-0}"
 
     if [ "$user_count" -gt 0 ]; then
@@ -828,6 +875,7 @@ create_admin_user() {
             return 0
         fi
         php artisan glitchvy:create-admin "$GLITCHVY_ADMIN_EMAIL" --password="$GLITCHVY_ADMIN_PASSWORD" \
+            --env="$BACK_MODE" \
             || { log_error "Admin creation failed"; cd "$SCRIPT_DIR"; exit 5; }
         log_ok "Admin user created"
         cd "$SCRIPT_DIR"
@@ -850,6 +898,7 @@ create_admin_user() {
     fi
 
     php artisan glitchvy:create-admin "$email" --password="$password" \
+        --env="$BACK_MODE" \
         || { log_error "Admin creation failed"; cd "$SCRIPT_DIR"; exit 5; }
     log_ok "Admin user created"
     cd "$SCRIPT_DIR"
@@ -861,24 +910,17 @@ configure_frontend() {
 
     cd "$FRONT_DIR"
 
-    local example_file target_file
-    if [ "$DEV_MODE" = true ]; then
-        example_file=".env.development.example"
-        target_file=".env.development"
-    else
-        example_file=".env.production.example"
-        target_file=".env.production"
-    fi
+    local example_file=".env.${FRONT_MODE}.example"
+    local target_file="$FRONT_ENV_NAME"
 
+    # The template of the mode is the only template: the generic one
+    # (front/.env.example) does not exist anymore (GitHub issue #63), so
+    # there is nothing to fall back to.
     if [ ! -f "$example_file" ]; then
-        log_warn "Frontend example file not found: $example_file, trying .env.example"
-        if [ -f ".env.example" ]; then
-            example_file=".env.example"
-        else
-            log_error "No frontend .env example found"
-            cd "$SCRIPT_DIR"
-            return 1
-        fi
+        log_error "Frontend: the template of the mode is missing: $example_file"
+        log_error "Restore it from the repository (it is tracked in git) or re-run the deploy to upload the templates."
+        cd "$SCRIPT_DIR"
+        return 1
     fi
 
     # Vite bakes the VITE_* values into the bundle at build time, so a
@@ -906,8 +948,8 @@ configure_frontend() {
     # no absolute URL. A split deployment (SPA on another host) overrides it.
     local prev_api_url="" prev_csp_src="" front_backup
     if [ -f "$target_file" ]; then
-        prev_api_url="$(grep -E "^VITE_GLITCHVY_API_URL=" "$target_file" 2>/dev/null | cut -d= -f2- | tr -d '"' || echo "")"
-        prev_csp_src="$(grep -E "^VITE_GLITCHVY_CSP_CONNECT_SRC=" "$target_file" 2>/dev/null | cut -d= -f2- | tr -d '"' || echo "")"
+        prev_api_url="$(unquote_env_val "$(get_env_default VITE_GLITCHVY_API_URL "$target_file")")"
+        prev_csp_src="$(unquote_env_val "$(get_env_default VITE_GLITCHVY_CSP_CONNECT_SRC "$target_file")")"
     fi
 
     local api_url csp_src
@@ -1002,7 +1044,7 @@ healthcheck() {
     # DB connection
     local check_result
     check_result="$(php -r '
-        $env = file_get_contents(".env");
+        $env = file_get_contents($argv[1]);
         $vars = [];
         foreach (explode("\n", $env) as $line) {
             if (preg_match("/^([A-Z_]+)=\"?([^\"]*)\"?/", $line, $m)) {
@@ -1024,7 +1066,7 @@ healthcheck() {
         } catch (\PDOException $e) {
             echo "FAIL:" . $e->getMessage();
         }
-    ' 2>/dev/null || echo "FAIL:Could not run PHP check")"
+    ' "$BACK_ENV_NAME" 2>/dev/null || echo "FAIL:Could not run PHP check")"
     if echo "$check_result" | grep -q "^OK"; then
         HEALTH_RESULTS+=("PASS|DB connection")
     else
@@ -1033,7 +1075,7 @@ healthcheck() {
     fi
 
     # APP_KEY present
-    if grep -qE "^APP_KEY=base64:" ".env" 2>/dev/null; then
+    if grep -qE "^APP_KEY=base64:" "$BACK_ENV_NAME" 2>/dev/null; then
         HEALTH_RESULTS+=("PASS|APP_KEY set")
     else
         HEALTH_RESULTS+=("FAIL|APP_KEY missing")
@@ -1041,14 +1083,14 @@ healthcheck() {
     fi
 
     # Admin SPA host trusted by Sanctum
-    if grep -qE "^SANCTUM_STATEFUL_DOMAINS=.+" ".env" 2>/dev/null; then
+    if grep -qE "^SANCTUM_STATEFUL_DOMAINS=.+" "$BACK_ENV_NAME" 2>/dev/null; then
         HEALTH_RESULTS+=("PASS|Sanctum stateful domains configured")
     else
         HEALTH_RESULTS+=("FAIL|SANCTUM_STATEFUL_DOMAINS missing")
         all_ok=false
     fi
 
-    if grep -qE "^CORS_ALLOWED_ORIGINS=.+" ".env" 2>/dev/null; then
+    if grep -qE "^CORS_ALLOWED_ORIGINS=.+" "$BACK_ENV_NAME" 2>/dev/null; then
         HEALTH_RESULTS+=("PASS|CORS allowed origins configured")
     else
         HEALTH_RESULTS+=("FAIL|CORS_ALLOWED_ORIGINS missing")
@@ -1057,7 +1099,7 @@ healthcheck() {
 
     # Pending migrations
     # shellcheck disable=SC2086
-    if { php artisan migrate:status --no-ansi 2>&1 || true; } | grep -q "Pending"; then
+    if { php artisan migrate:status --no-ansi --env="$BACK_MODE" 2>&1 || true; } | grep -q "Pending"; then
         HEALTH_RESULTS+=("FAIL|Pending migrations detected")
         all_ok=false
     else
@@ -1065,7 +1107,7 @@ healthcheck() {
     fi
 
     # Ingest route registered
-    if { php artisan route:list --no-ansi 2>&1 || true; } | grep -q "glitchvy/errors"; then
+    if { php artisan route:list --no-ansi --env="$BACK_MODE" 2>&1 || true; } | grep -q "glitchvy/errors"; then
         HEALTH_RESULTS+=("PASS|Ingest route registered")
     else
         HEALTH_RESULTS+=("FAIL|Ingest route not registered")
@@ -1087,7 +1129,7 @@ healthcheck() {
     fi
 
     # Config cache (informational)
-    if php artisan config:clear >/dev/null 2>&1; then
+    if php artisan config:clear --env="$BACK_MODE" >/dev/null 2>&1; then
         HEALTH_RESULTS+=("PASS|Config cache cleared")
     else
         HEALTH_RESULTS+=("WARN|Config cache could not be cleared")
@@ -1108,15 +1150,19 @@ print_summary() {
     echo ""
 
     echo "  Configuration"
-    echo "    APP_URL:      $(grep -E "^APP_URL=" "$BACK_DIR/.env" 2>/dev/null | cut -d= -f2- | tr -d '"' || echo "N/A")"
-    echo "    FRONTEND_URL: $(grep -E "^FRONTEND_URL=" "$BACK_DIR/.env" 2>/dev/null | cut -d= -f2- | tr -d '"' || echo "N/A")"
-    echo "    DB:           $(grep -E "^DB_CONNECTION=" "$BACK_DIR/.env" 2>/dev/null | cut -d= -f2- || echo "N/A") $(grep -E "^DB_HOST=" "$BACK_DIR/.env" 2>/dev/null | cut -d= -f2- || echo "")/$(grep -E "^DB_DATABASE=" "$BACK_DIR/.env" 2>/dev/null | cut -d= -f2- || echo "")"
-    echo "    Backend env:  $BACK_DIR/.env"
-    echo "    Frontend env: $([ "$DEV_MODE" = true ] && echo ".env.development" || echo ".env.production")"
-    if [ "$DEV_MODE" = true ]; then
-        echo "    Backend mode env: $BACK_DIR/.env.development"
-        echo "    Frontend mode env: $FRONT_DIR/.env.development"
-    fi
+    local summary_app_url summary_frontend_url summary_db
+    summary_app_url="$(get_env_default APP_URL "$BACK_DIR/$BACK_ENV_NAME")"
+    [ -n "$summary_app_url" ] || summary_app_url="N/A"
+    summary_frontend_url="$(get_env_default FRONTEND_URL "$BACK_DIR/$BACK_ENV_NAME")"
+    [ -n "$summary_frontend_url" ] || summary_frontend_url="N/A"
+    summary_db="$(get_env_default DB_CONNECTION "$BACK_DIR/$BACK_ENV_NAME")"
+    [ -n "$summary_db" ] || summary_db="N/A"
+
+    echo "    APP_URL:      $summary_app_url"
+    echo "    FRONTEND_URL: $summary_frontend_url"
+    echo "    DB:           $summary_db $(get_env_default DB_HOST "$BACK_DIR/$BACK_ENV_NAME")/$(get_env_default DB_DATABASE "$BACK_DIR/$BACK_ENV_NAME")"
+    echo "    Backend env:  $BACK_DIR/$BACK_ENV_NAME"
+    echo "    Frontend env: $FRONT_DIR/$FRONT_ENV_NAME"
     echo "    Hosting:      $HOSTING_ENV"
     echo ""
 
@@ -1195,9 +1241,9 @@ main() {
     fi
     # A previous run may have cached the Laravel config (bootstrap/cache/config.php)
     # with old DB or app values; downstream `php artisan migrate` would then use
-    # the stale cache and ignore the .env edits we are about to make.
+    # the stale cache and ignore the env file edits we are about to make.
     if [ -f "bootstrap/cache/config.php" ]; then
-        php artisan config:clear >/dev/null 2>&1 || true
+        php artisan config:clear --env="$BACK_MODE" >/dev/null 2>&1 || true
     fi
     cd "$SCRIPT_DIR"
 
@@ -1206,7 +1252,7 @@ main() {
     migrate_db
     create_admin_user
 
-    # The frontend env (.env.production) is only needed where the SPA is
+    # The frontend env (the env file of the mode) is only needed where the SPA is
     # actually built: Vite bakes the VITE_* values into the bundle at compile
     # time. On shared hosting (or without Node.js/pnpm, or with
     # --skip-front-build) the dist/ directory is built on a dev machine and

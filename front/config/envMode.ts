@@ -8,6 +8,10 @@
  * are never a source of the port: a declaration they hold is REPORTED as
  * ignored, never applied silently.
  *
+ * The same rule names the variables (GitHub issue #63): the file of the
+ * mode decides them, and the generic file and the local variants never
+ * decide anything at all.
+ *
  * The shell wins over every file: an exported variable is the more explicit
  * statement of a developer who wants one run to behave differently, and an
  * empty value counts as absent.
@@ -166,18 +170,18 @@ export function resolveCliMode(argv: string[]): { mode: string; rejected?: strin
 
 /**
  * The mode of the backend, as the console of the backend sees it: the
- * process environment decides, then the generic env file of the backend
- * (the file that Laravel always loads, so it names the mode the API
- * really runs in), and the default is the mode of the development. The
- * frontend follows it, so the proxy points at the port of the backend
- * that really runs.
+ * process environment decides, and the default is the mode of the
+ * development.
+ *
+ * The generic env file of the backend does not name the mode anymore
+ * (GitHub issue #63): the file of the mode is the file that decides, so
+ * the file that does not decide cannot name the file that does. The
+ * backend follows the same chain as its own console (`--env` > `APP_ENV`
+ * of the environment > `development`), and the frontend follows it, so
+ * the proxy points at the port of the backend that really runs.
  */
-export function backendEnvMode(params: { appEnv?: string; backDir?: string }): string {
-  const declared = params.backDir
-    ? readEnvDeclarations({ file: join(params.backDir, '.env') }).APP_ENV
-    : undefined
-
-  return envModeName(params.appEnv) ?? envModeName(declared) ?? 'development'
+export function backendEnvMode(params: { appEnv?: string }): string {
+  return envModeName(params.appEnv) ?? 'development'
 }
 
 /**
@@ -190,10 +194,10 @@ export function modeEnvFile(params: { dir: string; mode: string }): string {
 }
 
 /**
- * The env files that do NOT decide the port of the frontend: the generic
- * file, the base of every mode, and the local variants of the mode. A
- * declaration written in one of them is inert, so the tooling reports it
- * and names the file where it belongs.
+ * The env files that never decide: the generic file, the base of every
+ * mode, and the local variants of the mode. A declaration written in one
+ * of them is inert, so the tooling reports it and names the file where it
+ * belongs.
  */
 export function ignoredEnvFiles(params: {
   dir: string
@@ -208,19 +212,4 @@ export function ignoredEnvFiles(params: {
   ]
 }
 
-/**
- * The env files of the backend that never decide the port: the local
- * variants. The generic file of the backend is a source of lower priority
- * (the chain of the issue names it), so it is not in this list.
- */
-export function ignoredBackendEnvFiles(params: {
-  dir: string
-  mode: string
-}): Array<{ label: string; file: string }> {
-  const { dir, mode } = params
 
-  return [
-    { label: 'the local variant', file: join(dir, '.env.local') },
-    { label: 'the local variant', file: join(dir, `.env.${mode}.local`) },
-  ]
-}
