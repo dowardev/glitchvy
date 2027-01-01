@@ -33,7 +33,6 @@ coverage/
 .env.*.local
 # Every environment file is ignored; only the templates are tracked.
 .env.*
-!.env.example
 !.env.*.example
 
 # Deploy secrets and local overrides

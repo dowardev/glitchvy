@@ -62,11 +62,17 @@ allowlists.
 
 ### Environment Variables
 
-Copy `.env.example` to `.env.local`:
+The env file of the mode is the file that the SPA reads: `front/.env.development`
+in development, `front/.env.production` in production. Copy the template of the
+mode:
 
 ```bash
-cp .env.example .env.local
+cp .env.development.example .env.development
 ```
+
+The generic file (`front/.env`) and the local variants (`.env.local`,
+`.env.<mode>.local`) never decide anything: a declaration they hold is
+reported as ignored, and its value is never printed.
 
 | Variable | Default | Description |
 |----------|---------|-------------|
@@ -161,7 +167,8 @@ front/
 ├── vite.config.ts             # Vite config + proxy + test config
 ├── tsconfig.json              # TypeScript config
 ├── package.json
-├── .env.example
+├── .env.development.example
+├── .env.production.example
 ├── .gitignore
 └── README.md
 ```

@@ -16,8 +16,9 @@ FRONTEND_DIR="front"
 
 # Files to exclude from the backend tarball.
 # .env* keeps every environment file out of the artifact (the server keeps
-# its own .env); database/database.sqlite is the local dev database and must
-# never overwrite the production one.
+# its own env file of the production mode, back/.env.production, and the
+# templates of the modes travel apart); database/database.sqlite is the
+# local dev database and must never overwrite the production one.
 BACKEND_ARTIFACT_EXCLUDES=".git node_modules vendor .env* storage/* bootstrap/cache/*.php database/database.sqlite"
 
 # Remote commands after the extract (on the server).

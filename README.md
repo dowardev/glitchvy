@@ -75,15 +75,15 @@ The three top-level directories mirror the runtime split: **`packages/`** is the
 ```bash
 cd back
 composer install
-cp .env.example .env
+cp .env.development.example .env.development
 php artisan key:generate
 php artisan serve  # → http://127.0.0.1:8000
 ```
 
 The repository carries a migrated and seeded SQLite database
-(`back/database/database.sqlite`): with `DB_CONNECTION=sqlite` in `.env` the
-API runs without any external service. With MySQL, run
-`php artisan migrate --seed` first.
+(`back/database/database.sqlite`): with `DB_CONNECTION=sqlite` in
+`back/.env.development` the API runs without any external service. With
+MySQL, run `php artisan migrate --seed` first.
 
 The seeder creates an initial admin user (`admin@glitchvy.app`) and prints a
 random password to stdout when it seeds a new database. The database that the
@@ -177,7 +177,7 @@ never disagree.
 | Side | Chain (strongest first) |
 |---|---|
 | Frontend | `--port` (command line) → `FRONT_PORT` (shell) → `FRONT_PORT` of `front/.env.<mode>` → `8100` |
-| Backend | `--port` (command line) → `BACK_PORT` (shell) → `SERVER_PORT` (exported) → `SERVER_PORT` of `back/.env.<mode>` → `SERVER_PORT` of `back/.env` → `8000` |
+| Backend | `--port` (command line) → `BACK_PORT` (shell) → `SERVER_PORT` (exported) → `SERVER_PORT` of `back/.env.<mode>` → `8000` |
 
 ```bash
 BACK_PORT=9000 pnpm dev:back            # the API on 9000
@@ -185,17 +185,15 @@ FRONT_PORT=8101 pnpm dev:admin          # the SPA on 8101
 BACK_PORT=9000 FRONT_PORT=8101 pnpm dev:admin   # the proxy follows 9000
 ```
 
-- The file of the mode can decide: `front/.env.development` and
+- The file of the mode decides: `front/.env.development` and
   `back/.env.development`. The templates of the mode declare no port, so
   the default decides it until a developer declares one. Each side names
   its own mode: the SPA takes the mode of Vite (`--mode`), the API takes
-  the mode of artisan (`--env`), of the environment (`APP_ENV`) or of the
-  generic file of the backend (`back/.env` declares `APP_ENV`). The
-  generic file of the frontend and the local variants (`.env.local`,
-  `.env.development.local`) never decide a port: a declaration they hold
-  is reported as ignored, never applied silently. The generic file of the
-  backend is the fallback of the last resort: it decides only when neither
-  the shell nor the file of the mode declares a port.
+  the mode of artisan (`--env`) or of the environment (`APP_ENV`), and
+  `development` when nothing names one. The generic file (`.env`) and the
+  local variants (`.env.local`, `.env.development.local`) never decide
+  anything, on either side: a declaration they hold is reported as
+  ignored, never applied silently, and its value is never printed.
 - The shell wins over every file, for one run. An empty value counts as
   absent.
 - The `--port` of the command line wins over the shell and over the files:

@@ -486,6 +486,340 @@ else
 fi
 
 # ============================================================
+section "setup.sh and the deploy — the env file of the mode"
+# ============================================================
+# The env file of the mode is the file that the server reads (GitHub
+# issue #63). The generic file does not decide anything, so the
+# installer writes the file of the mode, never the generic one, and the
+# deploy runs the server in the production mode.
+
+if grep -q 'sed_set "\$target_file"' "$SETUP_SCRIPT" \
+    && ! grep -q 'sed_set "\.env"' "$SETUP_SCRIPT"; then
+    pass "the installer writes the env file of the mode"
+else
+    fail "the installer writes the env file of the mode" "setup.sh does not write the file of the mode only"
+fi
+
+if ! grep -q 'cp "\$example_file" "\.env"' "$SETUP_SCRIPT" \
+    && ! grep -q '> "\.env"' "$SETUP_SCRIPT"; then
+    pass "the installer never creates the generic env file"
+else
+    fail "the installer never creates the generic env file" "setup.sh still writes the generic file"
+fi
+
+if ! grep -q 'example_file="\.env\.example"' "$SETUP_SCRIPT" \
+    && ! grep -q "example_file='\.env\.example'" "$SETUP_SCRIPT"; then
+    pass "the installer has no fallback to the generic template"
+else
+    fail "the installer has no fallback to the generic template" "setup.sh still falls back to the generic template"
+fi
+
+if grep -q 'BACK_MODE="development"' "$SETUP_SCRIPT" \
+    && grep -q 'BACK_MODE="production"' "$SETUP_SCRIPT" \
+    && ! grep -q 'app_env="local"' "$SETUP_SCRIPT"; then
+    pass "the installer names the env file after the mode of the run"
+else
+    fail "the installer names the env file after the mode of the run" "the mode of the run does not name the file"
+fi
+
+if grep -q 'export APP_ENV=production' "$DEPLOY_SCRIPT"; then
+    pass "the deploy runs the server in the production mode"
+else
+    fail "the deploy runs the server in the production mode" "the remote commands do not export the mode"
+fi
+
+# The deploy refuses a target that holds the application but not the env
+# file of the production mode: the server reads the file of the mode
+# (GitHub issue #63), so a release extracted over a target without that
+# file leaves the server without its configuration. The case runs the
+# deploy over a disposable copy, with the ssh of the run stubbed: the
+# remote command runs on a disposable target, so the guard of the
+# committed deploy is the one that decides.
+#
+# The deploy insists on reading its secrets from scripts/deploy/.env and
+# the environment of this repository refuses to create a file with that
+# name. The copy reads the same file under another name: nothing else
+# changes, and the guard under test is the one of the committed script.
+deploy_guard_dir="$(mktemp -d)"
+mkdir -p "$deploy_guard_dir/scripts/deploy" "$deploy_guard_dir/bin" \
+    "$deploy_guard_dir/home" "$deploy_guard_dir/target/back"
+sed 's|^ENV_FILE="$DEPLOY_DIR/\.env"$|ENV_FILE="$DEPLOY_DIR/deploy-test.env"|' \
+    "$DEPLOY_SCRIPT" > "$deploy_guard_dir/scripts/deploy/deploy.sh"
+cp "$REPO_ROOT/scripts/deploy/deploy.conf.example" "$deploy_guard_dir/scripts/deploy/deploy.conf"
+cat > "$deploy_guard_dir/bin/ssh" <<'STUB'
+#!/usr/bin/env bash
+# A stub of ssh: the remote command of the deploy runs on the disposable
+# target, so the guard of the target decides.
+cmd="${@: -1}"
+exec bash -c "$cmd"
+STUB
+chmod +x "$deploy_guard_dir/bin/ssh"
+printf 'SSH_HOST=example.test\nSSH_PORT=22\nSSH_USER=deployer\nDEPLOY_PATH_BACKEND=%s\nDEPLOY_PATH_FRONTEND=%s\n' \
+    "$deploy_guard_dir/target/back" "$deploy_guard_dir/target/front" \
+    > "$deploy_guard_dir/scripts/deploy/deploy-test.env"
+# The target holds the application, but not the env file of the mode.
+touch "$deploy_guard_dir/target/back/artisan"
+
+deploy_guard_code="$(
+    cd "$deploy_guard_dir" && HOME="$deploy_guard_dir/home" \
+        PATH="$deploy_guard_dir/bin:$PATH" \
+        bash scripts/deploy/deploy.sh --skip-checks > "$deploy_guard_dir/run.log" 2>&1
+    echo $?
+)"
+
+if [ "$deploy_guard_code" -ne 0 ]; then
+    pass "the deploy fails when the target has no env file of the production mode"
+else
+    fail "the deploy fails when the target has no env file of the production mode" "the deploy exited 0"
+fi
+
+if grep -qF "the target has no env file of the production mode yet: $deploy_guard_dir/target/back/.env.production" "$deploy_guard_dir/run.log"; then
+    pass "the report of the deploy names the env file of the mode and the target"
+else
+    fail "the report of the deploy names the env file of the mode and the target" "the report does not name the file and the target"
+fi
+
+rm -rf "$deploy_guard_dir"
+
+if ! grep -q '"\$BACKEND_DIR/\.env\.example:' "$DEPLOY_SCRIPT" \
+    && grep -q '"\$BACKEND_DIR/\.env\.production\.example:' "$DEPLOY_SCRIPT" \
+    && grep -q '"\$BACKEND_DIR/\.env\.testing\.example:' "$DEPLOY_SCRIPT"; then
+    pass "the deploy uploads the templates of the modes, not the generic one"
+else
+    fail "the deploy uploads the templates of the modes, not the generic one" "the list of templates is wrong"
+fi
+
+# ============================================================
+section "setup.sh — the env file of the mode, executed"
+# ============================================================
+# The checks above read the source of the installer. This one runs it: a
+# disposable copy with the templates of the modes and stubs of the
+# external tools, so the file that the installer writes is observed
+# instead of inferred.
+
+setup_exec_dir() {
+    local label="$1"
+    local dir
+    dir="$(mktemp -d)"
+
+    mkdir -p "$dir/back" "$dir/front" "$dir/bin"
+    cp "$SETUP_SCRIPT" "$dir/setup.sh"
+    cp "$REPO_ROOT/back/.env.development.example" "$dir/back/.env.development.example"
+    cp "$REPO_ROOT/back/.env.production.example" "$dir/back/.env.production.example"
+    cp "$REPO_ROOT/front/.env.development.example" "$dir/front/.env.development.example"
+    cp "$REPO_ROOT/front/.env.production.example" "$dir/front/.env.production.example"
+
+    cat > "$dir/bin/php" <<'STUB'
+#!/usr/bin/env bash
+# A stub of PHP: the installer needs the version, the modules and a
+# successful artisan. The key is written, so the installer finds one.
+case "$*" in
+    *-v*) echo "PHP 8.3.0 (cli)"; exit 0 ;;
+    *-m*) echo "pdo_sqlite"; exit 0 ;;
+esac
+if [ "$1" = "artisan" ] && [ "$2" = "key:generate" ]; then
+    for f in back/.env.development back/.env.production; do
+        [ -f "$f" ] && sed -i 's|^APP_KEY=.*|APP_KEY=base64:stubkeystubkeystubkeystubkeystubkey=|' "$f"
+    done
+fi
+exit 0
+STUB
+    cat > "$dir/bin/composer" <<'STUB'
+#!/usr/bin/env bash
+mkdir -p vendor
+exit 0
+STUB
+    chmod +x "$dir/bin/php" "$dir/bin/composer"
+    echo "$dir"
+}
+
+setup_exec_run() {
+    local dir="$1"
+    shift
+    (
+        cd "$dir" && PATH="$dir/bin:$PATH" \
+            GLITCHVY_APP_URL="http://localhost:8000" \
+            GLITCHVY_FRONTEND_URL="http://localhost:8100" \
+            GLITCHVY_DB_CONNECTION="sqlite" \
+            GLITCHVY_DB_DATABASE="$dir/back/database/database.sqlite" \
+            bash setup.sh --non-interactive --skip-front-build "$@" > "$dir/run.log" 2>&1
+    )
+    echo $?
+}
+
+# The development run of a fresh clone.
+dev_dir="$(setup_exec_dir dev)"
+dev_code="$(setup_exec_run "$dev_dir" --dev)"
+
+if [ -f "$dev_dir/back/.env.development" ]; then
+    pass "the installer writes the env file of the mode"
+else
+    fail "the installer writes the env file of the mode" "back/.env.development was not written (exit $dev_code)"
+fi
+
+if [ ! -f "$dev_dir/back/.env" ]; then
+    pass "the installer does not create the generic env file"
+else
+    fail "the installer does not create the generic env file" "back/.env exists after the run"
+fi
+
+if grep -q '^APP_ENV=development$' "$dev_dir/back/.env.development" 2>/dev/null; then
+    pass "the env file of the mode holds the environment of that mode"
+else
+    fail "the env file of the mode holds the environment of that mode" "APP_ENV is not development"
+fi
+
+if [ "$(stat -c '%a' "$dev_dir/back/.env.development" 2>/dev/null)" = "600" ]; then
+    pass "the env file of the mode is restricted to the owner"
+else
+    fail "the env file of the mode is restricted to the owner" "the permissions are $(stat -c '%a' "$dev_dir/back/.env.development" 2>/dev/null)"
+fi
+
+# An installation that predates the migration keeps its answers in the
+# generic file: they are the defaults of the run, and the answers land in
+# the file of the mode.
+legacy_dir="$(setup_exec_dir legacy)"
+printf 'APP_NAME="Legacy Name"\nAPP_ENV=local\nAPP_URL=http://legacy.test\n' > "$legacy_dir/back/.env"
+setup_exec_run "$legacy_dir" --dev > /dev/null
+
+if grep -qE '^APP_NAME="?Legacy Name"?$' "$legacy_dir/back/.env.development" 2>/dev/null; then
+    pass "the answers of the generic file become the defaults of the run"
+else
+    fail "the answers of the generic file become the defaults of the run" "APP_NAME was not carried over"
+fi
+
+if grep -q '^APP_ENV=development$' "$legacy_dir/back/.env.development" 2>/dev/null; then
+    pass "the mode of the run replaces a contradictory APP_ENV"
+else
+    fail "the mode of the run replaces a contradictory APP_ENV" "APP_ENV is not development"
+fi
+
+if grep -q 'not read by the server anymore' "$legacy_dir/run.log" 2>/dev/null; then
+    pass "the installer says that the generic file is not read anymore"
+else
+    fail "the installer says that the generic file is not read anymore" "the run said nothing about the generic file"
+fi
+
+# The production run writes the file of the production mode.
+prod_dir="$(setup_exec_dir prod)"
+setup_exec_run "$prod_dir" > /dev/null
+
+if [ -f "$prod_dir/back/.env.production" ] && [ ! -f "$prod_dir/back/.env.development" ]; then
+    pass "the production run writes the file of the production mode only"
+else
+    fail "the production run writes the file of the production mode only" "the files of the run are wrong"
+fi
+
+# ============================================================
+section "setup.sh — the application key of a legacy installation"
+# ============================================================
+# An installation that predates the migration keeps its application key
+# in the generic file. The file of the mode is the file that the server
+# reads (GitHub issue #63), so the key moves with it: a generated key
+# would invalidate every session, every encrypted column and every
+# password hash of the installation.
+#
+# The stub of PHP below records the key generation and writes a key in
+# the file of the mode, so the run reaches the key step: the installer
+# runs artisan from the backend directory, so the file of the mode is
+# relative to it.
+setup_keygen_php_stub() {
+    local dir="$1"
+    cat > "$dir/bin/php" <<STUB
+#!/usr/bin/env bash
+case "\$1" in
+    -v) echo "PHP 8.3.0 (cli)"; exit 0 ;;
+    -m) echo "pdo_sqlite"; exit 0 ;;
+    -r) echo "OK"; exit 0 ;;
+esac
+if [ "\$1" = "artisan" ] && [ "\$2" = "key:generate" ]; then
+    echo "key:generate" >> "$dir/keygen.log"
+    for f in .env.development .env.production; do
+        [ -f "\$f" ] && sed -i 's|^APP_KEY=.*|APP_KEY=base64:generatedgeneratedgeneratedgenerat=|' "\$f"
+    done
+fi
+exit 0
+STUB
+    chmod +x "$dir/bin/php"
+}
+
+# The value the harness writes itself. It is a fake one: it lives in the
+# disposable copies only, and it is never printed by the checks below.
+LEGACY_APP_KEY='base64:legacykeylegacykeylegacykeylegacykey='
+
+# A legacy installation: the generic file holds the answers and the
+# application key, and the file of the mode does not exist yet.
+legacy_key_dir="$(setup_exec_dir legacy_key)"
+setup_keygen_php_stub "$legacy_key_dir"
+printf 'APP_NAME="Legacy Name"\nAPP_KEY=%s\n' "$LEGACY_APP_KEY" > "$legacy_key_dir/back/.env"
+legacy_key_code="$(setup_exec_run "$legacy_key_dir" --dev)"
+
+mode_key="$(grep -E '^APP_KEY=' "$legacy_key_dir/back/.env.development" 2>/dev/null | head -1 | cut -d= -f2-)"
+if [ -n "$mode_key" ] && [ "$mode_key" = "$LEGACY_APP_KEY" ]; then
+    pass "the application key of the generic file is preserved in the file of the mode"
+else
+    fail "the application key of the generic file is preserved in the file of the mode" "the key of the file of the mode is not the one of the generic file (exit $legacy_key_code)"
+fi
+
+if [ ! -f "$legacy_key_dir/keygen.log" ]; then
+    pass "the installer does not generate a key when the legacy one is preserved"
+else
+    fail "the installer does not generate a key when the legacy one is preserved" "key:generate ran (exit $legacy_key_code)"
+fi
+
+if ! grep -qF "$LEGACY_APP_KEY" "$legacy_key_dir/run.log" 2>/dev/null; then
+    pass "the value of the preserved key is never printed"
+else
+    fail "the value of the preserved key is never printed" "the log of the run holds the value of the key"
+fi
+
+if grep -qE '^APP_KEY=' "$legacy_key_dir/back/.env" 2>/dev/null \
+    && grep -q '^APP_NAME="Legacy Name"$' "$legacy_key_dir/back/.env" 2>/dev/null; then
+    pass "the generic file of a legacy installation stays untouched on disk"
+else
+    fail "the generic file of a legacy installation stays untouched on disk" "the generic file was modified"
+fi
+
+# The counterpart: a legacy installation whose generic file holds no key
+# still gets a generated one in the file of the mode.
+legacy_nokey_dir="$(setup_exec_dir legacy_nokey)"
+setup_keygen_php_stub "$legacy_nokey_dir"
+printf 'APP_NAME="Legacy Name"\n' > "$legacy_nokey_dir/back/.env"
+setup_exec_run "$legacy_nokey_dir" --dev > /dev/null
+
+if grep -qE '^APP_KEY=base64:' "$legacy_nokey_dir/back/.env.development" 2>/dev/null; then
+    pass "a legacy installation without a key gets a generated one"
+else
+    fail "a legacy installation without a key gets a generated one" "the file of the mode holds no generated key"
+fi
+
+if [ -f "$legacy_nokey_dir/keygen.log" ]; then
+    pass "the key of a legacy installation without a key is generated"
+else
+    fail "the key of a legacy installation without a key is generated" "key:generate did not run"
+fi
+
+# ============================================================
+section "the CI payload — the env files of the runtime never travel"
+# ============================================================
+
+workflow="$REPO_ROOT/.github/workflows/deploy.yml"
+
+for excluded in "--exclude='.env'" "--exclude='.env.local'" "--exclude='.env.development'" "--exclude='.env.production'" "--exclude='.env.*.local'"; do
+    if grep -qF -- "$excluded" "$workflow"; then
+        pass "the payload excludes $excluded"
+    else
+        fail "the payload excludes $excluded" "the workflow does not hold that exclusion"
+    fi
+done
+
+if grep -qF -- "--exclude='.env.*'" "$workflow"; then
+    fail "the payload keeps the templates of the modes" "the blanket exclusion of .env.* drops them"
+else
+    pass "the payload keeps the templates of the modes"
+fi
+
+# ============================================================
 section "the migrations — the data safety lives in the schema"
 # ============================================================
 # The runtime guard (ALLOW_DESTRUCTIVE_MIGRATIONS) is gone: it read the
@@ -589,10 +923,19 @@ fi
 section "the CI pipeline — the rollback verifies the restored release"
 # ============================================================
 ci_file="$REPO_ROOT/.github/workflows/deploy.yml"
-if grep -q 'php artisan --version' "$ci_file" && grep -q 'test -f \$DEPLOY_PATH_BACKEND/public/index.php' "$ci_file"; then
+if grep -q 'test -f \$DEPLOY_PATH_BACKEND/public/index.php' "$ci_file"; then
     pass "the backend rollback verifies the restored application"
 else
     fail "the backend rollback verifies the restored application" "the verification step is missing"
+fi
+
+# The rollback verification runs against the restored application, so it
+# carries the mode of the production explicitly: the verification of a
+# release that never ran in the production mode proves nothing.
+if grep -qF 'php artisan --version --env=production' "$ci_file"; then
+    pass "the backend rollback verifies the restored application in the production mode"
+else
+    fail "the backend rollback verifies the restored application in the production mode" "the verification step does not carry the production mode"
 fi
 
 if grep -q 'test -f \$DEPLOY_PATH_FRONTEND/index.html' "$ci_file"; then
@@ -605,6 +948,47 @@ if grep -q 'ROLLBACK_TO_TAG' "$ci_file"; then
     pass "the rollback accepts a manual target override"
 else
     fail "the rollback accepts a manual target override" "the override is missing"
+fi
+
+# Every artisan command of the workflow carries the mode of the production.
+# The mode names the file that the application reads, so a command without it
+# reads the file of the development mode: the migrations would run against
+# another database and the report would say that everything went well.
+if grep 'php artisan' "$ci_file" | grep -v -- '--env=production' | grep -q .; then
+    fail "every artisan command of the workflow carries the production mode" \
+        "$(grep -n 'php artisan' "$ci_file" | grep -v -- '--env=production' | head -3 | tr '\n' ' ')"
+else
+    pass "every artisan command of the workflow carries the production mode"
+fi
+
+# The same rule for the documentation: every artisan command that the
+# documentation runs on the server carries the production mode. The blocks
+# of the local commands (the ones that do not open a session on the server)
+# are not the commands of the production.
+missing_server_mode="$(awk '
+    /^```/ {
+        if (inblock) {
+            if (block ~ /ssh /) {
+                count = split(block, lines, "\n")
+                for (i = 1; i <= count; i++) {
+                    if (lines[i] ~ /php artisan/ && lines[i] !~ /--env=production/) {
+                        print lines[i]
+                    }
+                }
+            }
+            block = ""
+        }
+        inblock = !inblock
+        next
+    }
+    inblock { block = block $0 "\n" }
+' "$REPO_ROOT/DEPLOY.md")"
+
+if [ -n "$missing_server_mode" ]; then
+    fail "every artisan command that the documentation runs on the server carries the production mode" \
+        "$(printf '%s' "$missing_server_mode" | head -3 | tr '\n' ' ')"
+else
+    pass "every artisan command that the documentation runs on the server carries the production mode"
 fi
 
 # ============================================================
@@ -907,7 +1291,7 @@ fi
 # that built the release must not decide that. The environment file
 # keeps its owner-only permissions.
 if grep -q 'find "\${DEPLOY_PATH_BACKEND}" -type f -exec chmod 644' "$DEPLOY_SCRIPT" \
-    && grep -q 'chmod 600 "\${DEPLOY_PATH_BACKEND}/.env"' "$DEPLOY_SCRIPT" \
+    && grep -q 'chmod 600 "\${DEPLOY_PATH_BACKEND}/.env.production"' "$DEPLOY_SCRIPT" \
     && grep -q 'find "\${DEPLOY_PATH_FRONTEND}" -type f -exec chmod 644' "$DEPLOY_SCRIPT"; then
     pass "the deploy normalizes the permissions of the release"
 else
@@ -991,7 +1375,7 @@ awk '
     in_common { print > "'"$interactive_branch"'/common" }
 ' "$SETUP_SCRIPT"
 
-env_vars="$(grep -oE 'sed_set "\.env" "[A-Z_]+" "\$[a-z_]+"' "$SETUP_SCRIPT" | grep -oE '\$[a-z_]+' | tr -d '$' | sort -u)"
+env_vars="$(grep -oE 'sed_set "\$target_file" "[A-Z_]+" "\$[a-z_]+"' "$SETUP_SCRIPT" | grep -oE '\$[a-z_]+' | tr -d '$' | sort -u)"
 
 unassigned_vars=""
 for env_var in $env_vars; do
@@ -1012,10 +1396,11 @@ rm -rf "$interactive_branch"
 # ============================================================
 section "scripts/deploy/build-frontend.sh — the production build inputs"
 
-# Vite loads .env, .env.local and .env.development* in every mode, so a
-# developer's local file ends up baked into the published bundle. The
-# helper hides them while the build runs and restores them after, also
-# when the build fails.
+# The env file of the mode is the only input of the build (GitHub issue
+# #63): the generic file and the local variants never decide anything, so
+# they stay where they are instead of being moved aside, and the variables
+# that the shell exports are cleared, because the shell wins over the
+# files everywhere else.
 build_dir="$(mktemp -d)"
 mkdir -p "$build_dir/front" "$build_dir/bin"
 printf 'VITE_GLITCHVY_API_URL=/api\n' > "$build_dir/front/.env.local"
@@ -1023,48 +1408,65 @@ printf 'VITE_GLITCHVY_API_URL=https://api.example.com\n' > "$build_dir/front/.en
 
 cat > "$build_dir/bin/pnpm" <<'EOF'
 #!/usr/bin/env bash
-if [ -f "$FRONT_DIR_FOR_TEST/.env.local" ]; then
-    echo "visible" > "$RESULT_FOR_TEST"
-else
-    echo "hidden" > "$RESULT_FOR_TEST"
-fi
+{
+    echo "local_file=$([ -f "$FRONT_DIR_FOR_TEST/.env.local" ] && echo present || echo absent)"
+    echo "mode_file=$([ -f "$FRONT_DIR_FOR_TEST/.env.production" ] && echo present || echo absent)"
+    echo "shell_var=${VITE_GLITCHVY_API_URL:-absent}"
+} > "$RESULT_FOR_TEST"
 exit "${PNPM_EXIT_FOR_TEST:-0}"
 EOF
 chmod +x "$build_dir/bin/pnpm"
 
 FRONT_DIR_FOR_TEST="$build_dir/front" RESULT_FOR_TEST="$build_dir/result" \
+    VITE_GLITCHVY_API_URL=https://from-the-shell.example \
     PATH="$build_dir/bin:$PATH" \
     "$REPO_ROOT/scripts/deploy/build-frontend.sh" "$build_dir" "$build_dir/front" >/dev/null 2>&1
 
-if [ "$(cat "$build_dir/result" 2>/dev/null)" = "hidden" ]; then
-    pass "hides the development env files while the build runs"
+build_result="$(cat "$build_dir/result" 2>/dev/null)"
+
+if grep -q "local_file=present" <<< "$build_result"; then
+    pass "the files that never decide stay in place while the build runs"
 else
-    fail "hides the development env files while the build runs" "the file was visible during the build"
+    fail "the files that never decide stay in place while the build runs" "$build_result"
 fi
 
-if [ -f "$build_dir/front/.env.local" ] && [ -f "$build_dir/front/.env.production" ]; then
-    pass "restores the development env files after the build"
+if grep -q "mode_file=present" <<< "$build_result"; then
+    pass "the env file of the mode is the input of the build"
 else
-    fail "restores the development env files after the build" "the files were not restored"
+    fail "the env file of the mode is the input of the build" "$build_result"
 fi
 
-# A failed build must restore them too: the operator keeps its local
-# files and the next run starts from the same state.
+if grep -q "shell_var=absent" <<< "$build_result"; then
+    pass "the variables that the shell exports do not reach the bundle"
+else
+    fail "the variables that the shell exports do not reach the bundle" "$build_result"
+fi
+
+# A failed build must report the failure.
 FRONT_DIR_FOR_TEST="$build_dir/front" RESULT_FOR_TEST="$build_dir/result" \
     PNPM_EXIT_FOR_TEST=1 PATH="$build_dir/bin:$PATH" \
     "$REPO_ROOT/scripts/deploy/build-frontend.sh" "$build_dir" "$build_dir/front" >/dev/null 2>&1
 status=$?
 
-if [ -f "$build_dir/front/.env.local" ]; then
-    pass "restores the development env files when the build fails"
-else
-    fail "restores the development env files when the build fails" "the file was not restored"
-fi
-
 if [ "$status" -ne 0 ]; then
     pass "reports the failure of the build"
 else
     fail "reports the failure of the build" "the exit code was 0"
+fi
+
+# Without a file of the mode, the script creates it from the tracked
+# template and removes it again: the working copy of the operator keeps
+# the state it had.
+rm -f "$build_dir/front/.env.production"
+printf 'VITE_GLITCHVY_API_URL=https://api.example.com\n' > "$build_dir/front/.env.production.example"
+FRONT_DIR_FOR_TEST="$build_dir/front" RESULT_FOR_TEST="$build_dir/result" \
+    PATH="$build_dir/bin:$PATH" \
+    "$REPO_ROOT/scripts/deploy/build-frontend.sh" "$build_dir" "$build_dir/front" >/dev/null 2>&1
+
+if [ ! -f "$build_dir/front/.env.production" ]; then
+    pass "removes the env file of the mode that it created"
+else
+    fail "removes the env file of the mode that it created" "the file is still there"
 fi
 
 rm -rf "$build_dir"
