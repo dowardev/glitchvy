@@ -12,9 +12,12 @@
 | same language about the files.
 |
 | The mode comes from the `--env` option of the console, then from an
-| exported APP_ENV, then from the APP_ENV of the generic env file (the
-| file that Laravel always loads, so it names the mode the API really
-| runs in), and the fallback is the mode of the development.
+| exported APP_ENV, and the fallback is the mode of the development.
+|
+| The generic env file (back/.env) does NOT name the mode anymore
+| (GitHub issue #63): the file of the mode is the file that decides, so
+| the file that decides cannot be named by a file that does not decide.
+| The generic file is reported as ignored, never applied silently.
 |
 | `local` is NOT a mode: the local variants (.env.local and
 | .env.<mode>.local) never decide a port, so they never name the file that
@@ -89,30 +92,14 @@ if (! function_exists('glitchvy_env_mode_name')) {
     }
 
     /**
-     * The APP_ENV that the generic env file declares.
-     *
-     * The generic file is the file that Laravel always loads, so an
-     * APP_ENV declared there is the mode the API really runs in. The
-     * resolver runs BEFORE Laravel loads the env files, so it reads that
-     * declaration itself.
-     */
-    function glitchvy_env_mode_generic(string $dir): ?string
-    {
-        $declarations = glitchvy_env_read_declarations($dir.'/.env');
-
-        if (! isset($declarations['APP_ENV'])) {
-            return null;
-        }
-
-        return glitchvy_env_mode_name($declarations['APP_ENV']);
-    }
-
-    /**
      * The mode of the backend.
      *
-     * The generic env file is the last source of the mode: the API runs
-     * in the mode that file declares, so the file of the development
-     * never decides the port of another mode.
+     * Only two sources name the mode: the option of the console and the
+     * environment. The generic env file does not name it anymore (issue
+     * #63): it is not a source, so it cannot decide which file is.
+     *
+     * @param  string|null  $dir  Kept for the callers: the mode does not
+     *                             depend on any file anymore.
      */
     function glitchvy_env_mode(?string $dir = null): string
     {
@@ -120,7 +107,6 @@ if (! function_exists('glitchvy_env_mode_name')) {
 
         return glitchvy_env_mode_option(is_array($argv) ? $argv : [])
             ?? glitchvy_env_mode_exported()
-            ?? glitchvy_env_mode_generic($dir ?? dirname(__DIR__))
             ?? 'development';
     }
 
@@ -182,17 +168,22 @@ if (! function_exists('glitchvy_env_mode_name')) {
     }
 
     /**
-     * The env files of the backend that never decide a port: the local
-     * variants. The generic file (.env) IS a source of lower priority (the
-     * chain of the issue names it), so it is not in this list.
+     * The env files of the backend that never decide anything: the generic
+     * file and the local variants (GitHub issue #63).
+     *
+     * The generic file (back/.env) is not a source anymore: the file of
+     * the mode is the file that decides. The local variants
+     * (back/.env.local and back/.env.<mode>.local) never decided a port
+     * either (issue #62).
      *
      * @return array<int, array{label: string, file: string}>
      */
     function glitchvy_env_ignored_files(string $dir, string $mode): array
     {
         return [
-            ['label' => 'the local variant', 'file' => $dir.'/.env.local'],
-            ['label' => 'the local variant', 'file' => $dir.'/.env.'.$mode.'.local'],
+            ['label' => 'the generic file ('.glitchvy_env_label($dir.'/.env').')', 'file' => $dir.'/.env'],
+            ['label' => 'the local variant ('.glitchvy_env_label($dir.'/.env.local').')', 'file' => $dir.'/.env.local'],
+            ['label' => 'the local variant ('.glitchvy_env_label($dir.'/.env.'.$mode.'.local').')', 'file' => $dir.'/.env.'.$mode.'.local'],
         ];
     }
 
@@ -235,5 +226,125 @@ if (! function_exists('glitchvy_env_mode_name')) {
         $relative = str_starts_with($path, $root.'/') ? substr($path, strlen($root) + 1) : $path;
 
         return $relative;
+    }
+}
+
+if (! function_exists('glitchvy_env_ignored_env_declarations')) {
+    /**
+     * The declarations of the ignored files that the file of the mode does
+     * not decide: those are the ones that would have applied if an
+     * ignored file were a source.
+     *
+     * A name that the file of the mode declares with the same value is not
+     * reported: nothing changed. A name that the file of the mode
+     * declares with another value is reported, and a name that it does
+     * not declare is reported too.
+     *
+     * The value of an ignored declaration is never part of the report: a
+     * declaration can hold a secret, and a report that prints it writes
+     * that secret in a log.
+     *
+     * @param  array<int, array{label: string, file: string}>  $files
+     * @param  array<string, string>  $modeDeclarations
+     * @return array<int, array{name: string, file: string, reason: string}>
+     */
+    function glitchvy_env_ignored_env_declarations(array $files, array $modeDeclarations, string $modeFile): array
+    {
+        $ignored = [];
+        $label = glitchvy_env_label($modeFile);
+
+        foreach ($files as $source) {
+            $declarations = glitchvy_env_read_declarations($source['file']);
+
+            foreach ($declarations as $name => $value) {
+                if (! array_key_exists($name, $modeDeclarations)) {
+                    $ignored[] = [
+                        'name' => $name,
+                        'file' => $source['label'],
+                        'reason' => 'the file of the mode ('.$label.') does not declare it',
+                    ];
+
+                    continue;
+                }
+
+                if ($modeDeclarations[$name] === $value) {
+                    continue;
+                }
+
+                $ignored[] = [
+                    'name' => $name,
+                    'file' => $source['label'],
+                    'reason' => 'the file of the mode ('.$label.') declares it with another value',
+                ];
+            }
+        }
+
+        return $ignored;
+    }
+
+    /**
+     * The lines of the report of the declarations that the ignored files
+     * hold.
+     *
+     * @return array<int, string>
+     */
+    function glitchvy_env_ignored_report(string $dir, string $mode): array
+    {
+        $modeFile = glitchvy_env_mode_file($dir, $mode);
+        $modeDeclarations = glitchvy_env_read_declarations($modeFile);
+
+        $lines = [];
+
+        foreach (glitchvy_env_ignored_env_declarations(
+            glitchvy_env_ignored_files($dir, $mode),
+            $modeDeclarations,
+            $modeFile
+        ) as $entry) {
+            $lines[] = 'env-file: the declaration of '.$entry['name'].' in '.$entry['file'].' is ignored: '.$entry['reason'].'.';
+        }
+
+        return $lines;
+    }
+}
+
+if (! function_exists('glitchvy_env_mode_file_notice')) {
+    /**
+     * The notice of a file of the mode that does not exist.
+     *
+     * The application reads no env file in that case: the generic file
+     * does not decide anymore (issue #63), so a missing file of the mode
+     * has to be said out loud, with the file that is missing.
+     */
+    function glitchvy_env_mode_file_notice(string $dir, string $mode): ?string
+    {
+        $modeFile = glitchvy_env_mode_file($dir, $mode);
+
+        if (is_file($modeFile)) {
+            return null;
+        }
+
+        return 'env-file: the file of the mode ('.glitchvy_env_label($modeFile).') does not exist: the application reads no env file, because the generic file does not decide anymore.';
+    }
+}
+
+if (! function_exists('glitchvy_env_force_mode_file')) {
+    /**
+     * The file of the mode is the file that the application reads.
+     *
+     * Laravel loads the generic env file when nothing says otherwise, so
+     * the application would read a file that does not decide (issue #63).
+     * The file of the mode is named here, before the framework loads any
+     * env file, and the environment of the application is published as the
+     * mode, so the environment and the file agree.
+     *
+     * @param  \Illuminate\Contracts\Foundation\Application  $app
+     */
+    function glitchvy_env_force_mode_file($app): void
+    {
+        $mode = glitchvy_env_mode();
+
+        glitchvy_env_publish('APP_ENV', $mode);
+
+        $app->loadEnvironmentFrom('.env.'.$mode);
     }
 }

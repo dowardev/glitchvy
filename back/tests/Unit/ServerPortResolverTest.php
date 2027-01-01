@@ -76,14 +76,21 @@ class ServerPortResolverTest extends TestCase
         $this->assertSame('shell', $resolution['source']);
     }
 
-    public function test_the_generic_file_is_the_fallback_of_the_model(): void
+    public function test_the_generic_file_never_decides_the_port(): void
     {
+        // The generic file is not a source anymore (GitHub issue #63):
+        // the file of the mode decides, and the declaration of the
+        // generic file is reported as ignored, never applied silently.
         $this->writeEnv('back', '.env', "SERVER_PORT=4100\n");
 
         $resolution = $this->backendPort();
 
-        $this->assertSame(4100, $resolution['port']);
-        $this->assertSame('generic-file', $resolution['source']);
+        $this->assertSame(8000, $resolution['port']);
+        $this->assertSame('default', $resolution['source']);
+        $this->assertCount(1, $resolution['rejected']);
+        $this->assertSame('SERVER_PORT', $resolution['rejected'][0]['name']);
+        $this->assertSame('4100', $resolution['rejected'][0]['value']);
+        $this->assertStringContainsString('the generic file', $resolution['rejected'][0]['file']);
     }
 
     public function test_the_default_is_the_last_source(): void
@@ -314,25 +321,149 @@ class ServerPortResolverTest extends TestCase
         $this->assertSame('https://admin.example', $url['url']);
     }
 
-    public function test_the_mode_of_the_generic_file_decides_the_file_that_decides(): void
+    public function test_the_generic_file_does_not_name_the_mode(): void
     {
-        // The API runs in the mode the generic file declares, so the file
-        // of the development never decides the port of another mode: the
-        // port of the production is the one the generic file declares.
+        // The generic file does not decide anything, so it cannot name
+        // the file that decides (GitHub issue #63): the file of the
+        // development decides, not the file of the production.
         $this->writeEnv('back', '.env', "APP_ENV=production\nSERVER_PORT=4100\n");
         $this->writeEnv('back', '.env.development', "SERVER_PORT=4000\n");
 
         $resolution = $this->backendPortInItsOwnMode();
 
-        $this->assertSame(4100, $resolution['port']);
-        $this->assertSame('generic-file', $resolution['source']);
+        $this->assertSame(4000, $resolution['port']);
+        $this->assertSame('mode-file', $resolution['source']);
     }
 
-    public function test_the_mode_comes_from_the_generic_file_when_nothing_else_names_it(): void
+    public function test_the_mode_comes_from_the_option_of_the_command_line(): void
     {
-        $this->writeEnv('back', '.env', "APP_ENV=production\n");
+        $argv = $_SERVER['argv'] ?? null;
 
-        $this->assertSame('production', glitchvy_env_mode($this->fixtureDir.'/back'));
+        try {
+            $_SERVER['argv'] = ['artisan', '--env=production', 'serve'];
+
+            $this->assertSame('production', glitchvy_env_mode($this->fixtureDir.'/back'));
+        } finally {
+            if ($argv === null) {
+                unset($_SERVER['argv']);
+            } else {
+                $_SERVER['argv'] = $argv;
+            }
+        }
+    }
+
+    public function test_the_mode_comes_from_the_environment(): void
+    {
+        putenv('APP_ENV=staging');
+
+        $this->assertSame('staging', glitchvy_env_mode($this->fixtureDir.'/back'));
+    }
+
+    public function test_the_mode_falls_back_to_the_development(): void
+    {
+        $this->assertSame('development', glitchvy_env_mode($this->fixtureDir.'/back'));
+    }
+
+    public function test_the_presence_of_the_file_of_another_mode_does_not_select_it(): void
+    {
+        // The file of the production mode does not name the mode: only the
+        // option of the console and the environment name it. An application
+        // that finds no mode reads the file of the development mode, and
+        // says that it does not exist, instead of reading the file of
+        // another mode that happens to be there.
+        $this->writeEnv('back', '.env.production', "APP_ENV=production\n");
+
+        $this->assertSame('development', glitchvy_env_mode($this->fixtureDir.'/back'));
+
+        $notice = glitchvy_env_mode_file_notice($this->fixtureDir.'/back', 'development');
+
+        $this->assertNotNull($notice);
+        $this->assertStringContainsString('.env.development', $notice);
+        $this->assertStringNotContainsString('.env.production', $notice);
+    }
+
+    public function test_the_application_reads_the_file_of_the_mode(): void
+    {
+        // Laravel loads the generic env file when nothing says otherwise,
+        // so the file of the mode is named before the framework loads any
+        // env file, and the environment of the application is the mode.
+        $app = new class
+        {
+            public ?string $file = null;
+
+            public function loadEnvironmentFrom(string $file): void
+            {
+                $this->file = $file;
+            }
+        };
+
+        glitchvy_env_force_mode_file($app);
+
+        $this->assertSame('.env.development', $app->file);
+        $this->assertSame('development', getenv('APP_ENV'));
+        $this->assertSame('development', $_ENV['APP_ENV'] ?? null);
+    }
+
+    public function test_the_declarations_of_the_ignored_files_are_reported(): void
+    {
+        // The generic file and the local variants are not sources: the
+        // declarations they hold are reported as ignored, so a developer
+        // that moved a declaration there knows that it is not in effect.
+        $this->writeEnv('back', '.env', "APP_NAME=Legacy\n");
+        $this->writeEnv('back', '.env.local', "APP_NAME=Local\n");
+
+        $lines = glitchvy_env_ignored_report($this->fixtureDir.'/back', 'development');
+
+        $this->assertCount(2, $lines);
+        $this->assertStringContainsString('APP_NAME', $lines[0]);
+        $this->assertStringContainsString('the generic file', $lines[0]);
+        $this->assertStringContainsString('is ignored', $lines[0]);
+        $this->assertStringContainsString('does not declare it', $lines[0]);
+        $this->assertStringContainsString('the local variant', $lines[1]);
+
+        // The value of an ignored declaration is never printed: a
+        // declaration can hold a secret, and a report writes it in a log.
+        $this->assertStringNotContainsString('Legacy', implode("\n", $lines));
+        $this->assertStringNotContainsString('Local', implode("\n", $lines));
+    }
+
+    public function test_a_declaration_that_the_file_of_the_mode_holds_with_the_same_value_is_not_reported(): void
+    {
+        // Nothing changed, so there is nothing to report.
+        $this->writeEnv('back', '.env', "APP_NAME=Glitchvy\n");
+        $this->writeEnv('back', '.env.development', "APP_NAME=Glitchvy\n");
+
+        $lines = glitchvy_env_ignored_report($this->fixtureDir.'/back', 'development');
+
+        $this->assertSame([], $lines);
+    }
+
+    public function test_a_declaration_that_the_file_of_the_mode_holds_with_another_value_is_reported(): void
+    {
+        // The value of the ignored file is not in effect, so the
+        // developer has to know it.
+        $this->writeEnv('back', '.env', "APP_NAME=Legacy\n");
+        $this->writeEnv('back', '.env.development', "APP_NAME=Glitchvy\n");
+
+        $lines = glitchvy_env_ignored_report($this->fixtureDir.'/back', 'development');
+
+        $this->assertCount(1, $lines);
+        $this->assertStringContainsString('APP_NAME', $lines[0]);
+        $this->assertStringContainsString('with another value', $lines[0]);
+        $this->assertStringNotContainsString('Legacy', $lines[0]);
+    }
+
+    public function test_a_missing_file_of_the_mode_is_noticed(): void
+    {
+        $notice = glitchvy_env_mode_file_notice($this->fixtureDir.'/back', 'development');
+
+        $this->assertNotNull($notice);
+        $this->assertStringContainsString('does not exist', $notice);
+        $this->assertStringContainsString('.env.development', $notice);
+
+        $this->writeEnv('back', '.env.development', "APP_NAME=Glitchvy\n");
+
+        $this->assertNull(glitchvy_env_mode_file_notice($this->fixtureDir.'/back', 'development'));
     }
 
     public function test_the_tests_of_the_resolver_put_the_environment_of_the_process_back(): void
@@ -340,11 +471,8 @@ class ServerPortResolverTest extends TestCase
         // The environment of the process is shared by every test of the
         // run: these tests clear the variables of the shell, so they put
         // them back. Without that, the tests that run after them find an
-        // APP_ENV that is gone, and Laravel falls back to production.
-        putenv('APP_ENV=staging');
-        $_ENV['APP_ENV'] = 'staging';
-
-        $this->captureShell();
+        // APP_ENV that is gone, and the mode of the application changes
+        // (the mode names the file that decides, GitHub issue #63).
         $this->clearShell();
 
         $this->assertFalse(getenv('APP_ENV'));
@@ -352,8 +480,11 @@ class ServerPortResolverTest extends TestCase
 
         $this->restoreShell();
 
-        $this->assertSame('staging', getenv('APP_ENV'));
-        $this->assertSame('staging', $_ENV['APP_ENV']);
+        $captured = $this->shellState['APP_ENV'];
+
+        $this->assertSame($captured['shell'], getenv('APP_ENV'));
+        $this->assertSame($captured['env'], $_ENV['APP_ENV'] ?? null);
+        $this->assertSame($captured['server'], $_SERVER['APP_ENV'] ?? null);
     }
 
     public function test_a_mode_of_local_names_no_file_that_decides(): void

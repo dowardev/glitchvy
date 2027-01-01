@@ -12,8 +12,7 @@
  *   Frontend: the --port option of the command line > FRONT_PORT (shell)
  *             > the env file of the mode > 8100.
  *   Backend:  the --port option of the command line > BACK_PORT (shell) >
- *             SERVER_PORT (exported) > the env file of the mode > the
- *             generic env file > 8000.
+ *             SERVER_PORT (exported) > the env file of the mode > 8000.
  *
  * The option of the command line wins over every declaration: it lives in
  * the command of the server only, so the declaration that it displaces is
@@ -24,9 +23,9 @@
  * The backend publishes the port it really uses, so the frontend follows
  * a backend that runs with an option of its own command line.
  *
- * The generic env file and the local variants never decide the frontend
- * port, and the local variants never decide the backend port: a
- * declaration they hold is reported as ignored, never applied silently.
+ * The generic env file and the local variants never decide a port: a
+ * declaration they hold is reported as ignored, never applied silently
+ * (GitHub issue #63).
  *
  * An invalid value (a port that is not a number between 1 and 65535) never
  * decides anything: the next source of the chain is consulted and the
@@ -37,10 +36,31 @@ import { relative, resolve as resolvePath } from 'node:path'
 
 import type { BackendPublication } from './devRuntime.ts'
 import {
-  ignoredBackendEnvFiles,
   ignoredEnvFiles,
   readEnvDeclarations,
 } from './envMode.ts'
+import {
+  BACK_PORT_KEY,
+  FRONT_PORT_KEY,
+  PROXY_TARGET_KEY,
+  SERVER_PORT_KEY,
+} from './portVars.ts'
+
+/**
+ * The canonical names of the model of the ports.
+ *
+ * They live in `config/portVars.ts`, the single source of those names,
+ * and this module keeps exporting them: the public API of the model of
+ * the ports does not change, and the model of the variables derives its
+ * own list from the same sheet, so the two models cannot disagree about
+ * who owns a name.
+ */
+export {
+  BACK_PORT_KEY,
+  FRONT_PORT_KEY,
+  PROXY_TARGET_KEY,
+  SERVER_PORT_KEY,
+} from './portVars.ts'
 
 /**
  * The default of the frontend: the port of Ionic, the framework the SPA
@@ -55,26 +75,6 @@ export const DEFAULT_FRONT_PORT = 8100
 export const DEFAULT_BACK_PORT = 8000
 
 /**
- * The name of the variable that carries the frontend port.
- */
-export const FRONT_PORT_KEY = 'FRONT_PORT'
-
-/**
- * The name of the variable that carries the backend port in the shell.
- */
-export const BACK_PORT_KEY = 'BACK_PORT'
-
-/**
- * The name of the variable that carries the backend port in Laravel.
- */
-export const SERVER_PORT_KEY = 'SERVER_PORT'
-
-/**
- * The name of the variable that overrides the proxy target.
- */
-export const PROXY_TARGET_KEY = 'VITE_GLITCHVY_PROXY_TARGET'
-
-/**
  * Where the resolved value comes from.
  *
  * A published value is one that a running server told us: it is observed,
@@ -83,7 +83,6 @@ export const PROXY_TARGET_KEY = 'VITE_GLITCHVY_PROXY_TARGET'
 export type PortSource =
   | 'shell'
   | 'mode-file'
-  | 'generic-file'
   | 'default'
   | 'published-backend'
   | 'option'
@@ -302,16 +301,24 @@ export function resolveFrontPort(params: {
 
 /**
  * The port of the backend: the shell, then the exported variable of
- * Laravel, then the env file of the mode, then the generic env file, then
- * the default of Laravel.
+ * Laravel, then the env file of the mode, then the default of Laravel.
+ *
+ * The generic env file is not a source anymore (GitHub issue #63): the
+ * file of the mode is the file that decides, and a declaration of the
+ * generic file is reported as ignored.
+ *
+ * The backend applies the same chain (back/bootstrap/env-port.php), and
+ * the generic file decides nothing on that side either: the API that runs
+ * and the proxy that points at it never disagree about the port because
+ * of the generic file. The publication of the running backend is what
+ * knows a mode or a port that only the command line of the backend names.
  */
 export function resolveBackPort(params: {
   shell: Record<string, string | undefined>
   modeFile: string
-  genericFile: string
   defaultPort?: number
 }): PortResolutionResult {
-  const { shell, modeFile, genericFile } = params
+  const { shell, modeFile } = params
   const rejected: RejectedDeclaration[] = []
 
   for (const name of [BACK_PORT_KEY, SERVER_PORT_KEY]) {
@@ -358,28 +365,6 @@ export function resolveBackPort(params: {
       name: SERVER_PORT_KEY,
       value: fromModeFile,
       file: modeFile,
-      reason: 'it is not a port',
-    })
-  }
-
-  const fromGenericFile = readEnvDeclarations({ file: genericFile })[SERVER_PORT_KEY]
-
-  if (fromGenericFile !== undefined) {
-    if (isValidPort(fromGenericFile)) {
-      return {
-        resolution: {
-          port: Number(fromGenericFile),
-          source: 'generic-file',
-          origin: genericFile,
-        },
-        rejected,
-      }
-    }
-
-    rejected.push({
-      name: SERVER_PORT_KEY,
-      value: fromGenericFile,
-      file: genericFile,
       reason: 'it is not a port',
     })
   }
@@ -536,7 +521,6 @@ export function resolveDevPorts(params: {
 
   const frontModeFile = resolvePath(frontDir, `.env.${frontMode}`)
   const backModeFile = resolvePath(backDir, `.env.${effectiveBackMode}`)
-  const backGenericFile = resolvePath(backDir, '.env')
 
   // The option of the command line of the dev server: it wins over every
   // declaration of the port, and the declaration that it displaces is
@@ -551,7 +535,6 @@ export function resolveDevPorts(params: {
     resolveBackPort({
       shell,
       modeFile: backModeFile,
-      genericFile: backGenericFile,
     }),
     repoRoot,
   )
@@ -570,28 +553,60 @@ export function resolveDevPorts(params: {
 
   const proxy = resolveProxyTarget({ shell, backPort: back.resolution.port })
 
+  // The files that the tooling scans and that never decide a port: the
+  // generic file and the local variants of each side.
+  const frontIgnoredFiles = ignoredEnvFiles({ dir: frontDir, mode: frontMode }).map(
+    (source) => source.file,
+  )
+  const backIgnoredFiles = ignoredEnvFiles({
+    dir: backDir,
+    mode: effectiveBackMode,
+  }).map((source) => source.file)
+
+  // The reason of an ignored declaration names the source that decided
+  // the port, so the report is true: the file of the mode decides it
+  // when it holds the port, and the shell, the option or the default
+  // decides it when the file of the mode holds nothing.
+  const frontPortReason =
+    front.resolution.source === 'mode-file'
+      ? `the port is declared in ${relative(repoRoot, frontModeFile)}`
+      : `the port of the frontend is decided by ${front.resolution.origin}`
+
+  const backPortReason =
+    back.resolution.source === 'mode-file'
+      ? `the port is declared in ${relative(repoRoot, backModeFile)}`
+      : `the port of the backend is decided by ${back.resolution.origin}`
+
+  // Every name that the model of the ports owns is looked for in every
+  // file that the tooling scans, so a declaration that decides nothing is
+  // always reported by the model that owns it. The file of the mode of
+  // the backend is not scanned: it owns the port of the backend.
   const ignored = [
+    // The port of the frontend: the file of the mode of the frontend
+    // decides it, wherever the declaration sits.
     ...ignoredDeclarations({
-      files: ignoredEnvFiles({ dir: frontDir, mode: frontMode }).map(
-        (source) => source.file,
-      ),
+      files: [...frontIgnoredFiles, ...backIgnoredFiles],
       name: FRONT_PORT_KEY,
-      reason: `the port is declared in ${relative(repoRoot, frontModeFile)}`,
+      reason: frontPortReason,
     }),
+    // The port of the backend: the file of the mode of the backend
+    // decides it, wherever the declaration sits.
     ...ignoredDeclarations({
-      files: ignoredBackendEnvFiles({ dir: backDir, mode: effectiveBackMode }).map(
-        (source) => source.file,
-      ),
+      files: [...frontIgnoredFiles, ...backIgnoredFiles],
       name: SERVER_PORT_KEY,
-      reason: `the port is declared in ${relative(repoRoot, backModeFile)}`,
+      reason: backPortReason,
     }),
+    // The name of the port of the backend in the shell: no file declares
+    // it, so a file that holds it decides nothing.
     ...ignoredDeclarations({
-      files: [
-        frontModeFile,
-        ...ignoredEnvFiles({ dir: frontDir, mode: frontMode }).map(
-          (source) => source.file,
-        ),
-      ],
+      files: [frontModeFile, ...frontIgnoredFiles, ...backIgnoredFiles],
+      name: BACK_PORT_KEY,
+      reason:
+        'the model of the ports owns it: only the shell declares the backend port',
+    }),
+    // The target of the proxy: it follows the port that was resolved.
+    ...ignoredDeclarations({
+      files: [frontModeFile, ...frontIgnoredFiles, ...backIgnoredFiles],
       name: PROXY_TARGET_KEY,
       reason: 'the proxy target follows the resolved backend port',
     }),
