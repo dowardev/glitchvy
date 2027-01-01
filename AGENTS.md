@@ -28,16 +28,16 @@ The chains, from the strongest source to the weakest:
 | Side | Chain |
 |---|---|
 | Frontend | `--port` (command line) → `FRONT_PORT` (shell) → `FRONT_PORT` of `front/.env.<mode>` → `8100` |
-| Backend | `--port` (command line) → `BACK_PORT` (shell) → `SERVER_PORT` (exported) → `SERVER_PORT` of `back/.env.<mode>` → `SERVER_PORT` of `back/.env` → `8000` |
+| Backend | `--port` (command line) → `BACK_PORT` (shell) → `SERVER_PORT` (exported) → `SERVER_PORT` of `back/.env.<mode>` → `8000` |
 
 The rules that come with them:
 
 - The file of the mode can decide, and **each side names its mode in its own
   way**: the SPA takes the mode of Vite (`--mode=production`, or the mode of
-  the command), and the API takes the mode of artisan (`--env=production`), of
-  the environment (`APP_ENV=production`) or of the generic file of the backend
-  (`back/.env` declares `APP_ENV`). `APP_ENV` never names the mode of the
-  SPA, and `--mode` never names the mode of the API.
+  the command), and the API takes the mode of artisan (`--env=production`) or
+  of the environment (`APP_ENV=production`), and `development` when nothing
+  names one. `APP_ENV` never names the mode of the SPA, and `--mode` never
+  names the mode of the API.
 - The templates of the mode declare no port: the default decides it, so a
   fresh clone runs on 8100 and 8000 with the origin that the default names,
   and a template that repeated the number would hide that origin behind a
@@ -48,10 +48,16 @@ The rules that come with them:
 - The shell wins over every file, for one run. An empty value counts as
   absent.
 - The generic file (`.env`) and the local variants (`.env.local`,
-  `.env.<mode>.local`) **never** decide a port. A declaration they hold is
-  reported as ignored, never applied silently. The generic file of the
-  backend is the exception: the chain of the issue names it as the fallback
-  of the last resort.
+  `.env.<mode>.local`) **never** decide anything: not a port, not a
+  variable, not the mode. A declaration they hold is reported as ignored
+  when it disagrees with the source that decides, and it is not reported
+  when it holds the same value, because nothing is displaced. It is never
+  applied silently, and the report of the variables never prints the
+  value of an ignored declaration.
+- The model of the ports is the exception: it reports every declaration of
+  a port in a file that never decides it, and it prints the value that the
+  declaration holds, because a developer that declared a port has to know
+  that the model ignored it.
 - An invalid value (not a number between 1 and 65535) decides nothing: the
   next source of the chain decides and the invalid declaration is reported.
 - The option of the command line wins over every declaration, and the
@@ -77,6 +83,7 @@ The rules that come with them:
 |---|---|
 | The resolver of the frontend | `front/config/devPorts.ts` |
 | The env files of the mode | `front/config/envMode.ts` |
+| The variables of the SPA | `front/config/envVars.ts` |
 | The resolver of the backend | `back/bootstrap/env-port.php` (with `back/bootstrap/env-mode.php`) |
 | The lookup of the shell | `back/bootstrap/env-shell.php` |
 | The channel of the runtime | `front/config/devRuntime.ts`, `back/bootstrap/env-runtime.php` |
@@ -210,15 +217,16 @@ a clear message.
 
 ## The rules that are not obvious
 
-- **Never read, print or commit a real `.env`.** The templates are
-  `.env.example` and `.env.<mode>.example`; the real files are local and
-  hold secrets. A change to a template is a change to the repository; a
-  change to a real env file is a change to the machine of the developer.
+- **Never read, print or commit a real env file.** The templates are
+  `.env.<mode>.example`; the real files are local and hold secrets. A change
+  to a template is a change to the repository; a change to a real env file is
+  a change to the machine of the developer.
 - The `VITE_` prefix reaches the application: a variable of the SPA keeps
   it.
-- The migration of the rest of the variables to the file of the mode, and
-  the end of the reading of the generic file, is
-  [issue #63](https://github.com/dowardev/glitchvy/issues/63). It is NOT
-  done here: this change only moves the ports.
+- The env file of the mode is the file that the process reads: the API
+  loads `back/.env.<mode>` and the SPA resolves its variables in
+  `front/.env.<mode>`. Vite does not load the env files by itself
+  (`envDir: false` in `front/vite.config.ts`), because it would read the
+  generic file and the local variants, which decide nothing.
 - The commits follow the Conventional Commits, and the title of a pull
   request is the message of the commit after the squash.
