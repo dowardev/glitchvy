@@ -429,6 +429,30 @@ create_tarball() {
     fi
 }
 
+# Every artisan command of the production mode carries the mode
+# explicitly: `--env=production` states the mode for the command itself,
+# and not only for the shell that runs it. A one-shot export of APP_ENV
+# reaches the commands of the shell that exports it, but it never reaches
+# the persistent web process of the host (the PHP-FPM pool), which
+# defines the mode by itself (see DEPLOY.md).
+#
+# The commands of the deploy come from the config (deploy.conf), and the
+# config does not name a mode: the option is added here, so every artisan
+# command of the remote shell runs in the production mode without the
+# operator having to repeat it in every line of the config.
+with_production_mode() {
+  local command_string="$1"
+
+  # A command that already names a mode is left alone: the option would
+  # be given twice, and the last one wins.
+  if [[ "$command_string" == *"--env="* ]]; then
+    printf '%s' "$command_string"
+    return 0
+  fi
+
+  printf '%s' "${command_string//php artisan/php artisan --env=production}"
+}
+
 # The shared hosting drops connections from time to time. A command that
 # failed because the connection broke is retried once; a command that
 # failed for any other reason (a bad file, a permission error) is not,
@@ -724,8 +748,14 @@ deploy_fullstack() {
     # The target is verified before anything is uploaded: a path that
     # points at another copy of the application publishes the release
     # there, and the operator keeps configuring the other one.
+    #
+    # The env file of the production mode is verified too, and its
+    # absence fails the deploy: the server reads the file of the mode
+    # (GitHub issue #63), so a release extracted over a target without
+    # that file leaves the server without its configuration. The check
+    # runs before the extract, so the live tree is never touched.
     run_remote "Backend: verify the target directory" \
-      "if [ ! -f '$DEPLOY_PATH_BACKEND/artisan' ]; then echo 'the target does not hold a Laravel application: $DEPLOY_PATH_BACKEND'; exit 1; fi; if [ ! -f '$DEPLOY_PATH_BACKEND/.env' ]; then echo 'WARNING: the target has no environment file yet: $DEPLOY_PATH_BACKEND'; fi"
+      "if [ ! -f '$DEPLOY_PATH_BACKEND/artisan' ]; then echo 'the target does not hold a Laravel application: $DEPLOY_PATH_BACKEND'; exit 1; fi; if [ ! -f '$DEPLOY_PATH_BACKEND/.env.production' ]; then echo 'the target has no env file of the production mode yet: $DEPLOY_PATH_BACKEND/.env.production (the server reads the file of the mode, and a release without it leaves the server without its configuration)'; exit 1; fi"
 
     TMP_ROOT="/tmp/backend-deploy-$$"
     BUILD_DIR="$TMP_ROOT/back"
@@ -754,7 +784,15 @@ set -e
 mkdir -p "${DEPLOY_PATH_BACKEND}"
 tar -xzf /tmp/backend.tar.gz -C "${DEPLOY_PATH_BACKEND}"
 cd "${DEPLOY_PATH_BACKEND}"
-$BACKEND_REMOTE_CMD
+# The mode of the server is the production mode: the mode is decided by
+# the name of the env file (GitHub issue #63), and the env file of the
+# production mode is the one that the server reads.
+# The export reaches this one-shot shell only: the artisan commands of
+# the deploy carry --env=production explicitly, and the persistent web
+# process of the host defines APP_ENV=production by itself (see
+# DEPLOY.md).
+export APP_ENV=production
+$(with_production_mode "$BACKEND_REMOTE_CMD")
 rm /tmp/backend.tar.gz
 
 # The web server reads the files as another user, so the permissions of
@@ -764,6 +802,7 @@ rm /tmp/backend.tar.gz
 find "${DEPLOY_PATH_BACKEND}" -type d -exec chmod 755 {} +
 find "${DEPLOY_PATH_BACKEND}" -type f -exec chmod 644 {} +
 chmod -R 775 "${DEPLOY_PATH_BACKEND}/storage" "${DEPLOY_PATH_BACKEND}/bootstrap/cache" 2>/dev/null || true
+if [ -f "${DEPLOY_PATH_BACKEND}/.env.production" ]; then chmod 600 "${DEPLOY_PATH_BACKEND}/.env.production"; fi
 if [ -f "${DEPLOY_PATH_BACKEND}/.env" ]; then chmod 600 "${DEPLOY_PATH_BACKEND}/.env"; fi
 EOF
 )
@@ -900,13 +939,16 @@ run_migrations() {
   remote_cmd=$(cat <<EOF
 set -e
 cd "${DEPLOY_PATH_BACKEND}"
-PENDING=\$(php artisan migrate --pretend --force --no-ansi 2>/dev/null) || {
+# The migrations run in the production mode: the mode is decided by the
+# name of the env file (GitHub issue #63).
+export APP_ENV=production
+PENDING=\$(php artisan --env=production migrate --pretend --force --no-ansi 2>/dev/null) || {
   echo "Cannot read the pending migrations (migrate --pretend failed)." >&2
   exit 1
 }
 echo "Pending migrations:"
 echo "\$PENDING"
-${BACKEND_MIGRATE_CMD:-php artisan migrate --force}
+$(with_production_mode "${BACKEND_MIGRATE_CMD:-php artisan --env=production migrate --force}")
 EOF
 )
 
@@ -966,12 +1008,12 @@ deploy_setup() {
   run_remote "Setup: verify the uploaded $base" \
     "remote_sum=\$(md5sum '$SETUP_REMOTE_DIR/$base' | cut -d' ' -f1); if [ \"\$remote_sum\" = '$local_sum' ]; then echo 'the uploaded script matches the local one'; else echo \"the uploaded script does not match the local one (remote: \$remote_sum)\"; exit 1; fi"
 
-  # The setup script creates the real .env files from the .env.*.example
-  # templates. The deploy tarballs exclude every .env* file (secrets
-  # policy), which also strips the non-secret example templates — so on a
-  # fresh server setup.sh would abort with "example file not found" before
-  # it could create .env. Upload the example templates into the deployed
-  # directories so the setup script can find them on first run.
+  # The setup script creates the env file of the mode from the template of
+  # the mode. The deploy tarballs exclude every .env* file (secrets
+  # policy), which also strips the templates — so on a fresh server
+  # setup.sh would abort with "template not found" before it could create
+  # the file of the mode. Upload the templates of the modes into the
+  # deployed directories so the setup script can find them on first run.
   local env_pairs=()
   case "$PROJECT_TYPE" in
     fullstack)
@@ -979,14 +1021,13 @@ deploy_setup() {
       # development machine (Vite bakes its VITE_* values into the bundle),
       # so the server never needs a frontend .env.
       env_pairs=(
-        "$BACKEND_DIR/.env.example:$DEPLOY_PATH_BACKEND"
         "$BACKEND_DIR/.env.development.example:$DEPLOY_PATH_BACKEND"
         "$BACKEND_DIR/.env.production.example:$DEPLOY_PATH_BACKEND"
+        "$BACKEND_DIR/.env.testing.example:$DEPLOY_PATH_BACKEND"
       )
       ;;
     single|docs)
       env_pairs=(
-        ".env.example:$DEPLOY_PATH"
         ".env.development.example:$DEPLOY_PATH"
         ".env.production.example:$DEPLOY_PATH"
       )
