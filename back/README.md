@@ -35,7 +35,11 @@ php artisan db:seed  # creates admin@glitchvy.app user
 The env file of the mode is the file that the server reads: `back/.env.development`
 in development, `back/.env.production` in production. The generic file
 (`back/.env`) and the local variants never decide anything: a declaration they
-hold is reported as ignored, and its value is never printed.
+hold is reported as ignored when it disagrees with the source that decides,
+and a declaration that holds the same value is not reported, because nothing
+is displaced. The value of an ignored declaration is never printed, with one
+exception: the model of the ports reports every declaration of a port in a
+file that never decides it, and prints the value that the declaration holds.
 
 Key environment variables (see `.env.development.example`):
 
