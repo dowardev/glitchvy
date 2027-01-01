@@ -66,15 +66,82 @@ export function stripEnvComment(value: string): string {
 }
 
 /**
+ * The index of the comment of a value, or -1 when the value holds none.
+ *
+ * A quote that never closes is a character of the value and not a quote:
+ * it does not hide the comment that follows it.
+ */
+function commentIndex(value: string): number {
+  let quote: string | undefined
+
+  for (let index = 0; index < value.length; index += 1) {
+    const char = value[index]
+
+    if (quote !== undefined) {
+      if (char === '\\') {
+        index += 1
+        continue
+      }
+
+      if (char === quote) {
+        quote = undefined
+      }
+
+      continue
+    }
+
+    if (char === '"' || char === "'") {
+      if (value.indexOf(char, index + 1) === -1) {
+        continue
+      }
+
+      quote = char
+
+      continue
+    }
+
+    if (char === '#') {
+      return index
+    }
+  }
+
+  return -1
+}
+
+/**
+ * The value of a declaration that is read literally.
+ *
+ * Some values carry their own syntax: the source list of a CSP, for
+ * example, holds quotes that are part of the value and not a wrapper of
+ * it, and the parser of dotenv removes them. A declaration that names
+ * such a value is read here instead: the text of the declaration is kept
+ * as it was written, and only a comment that is outside the quotes is
+ * cut.
+ */
+export function literalEnvValue(raw: string): string {
+  const trimmed = raw.trim()
+  const cut = commentIndex(trimmed)
+
+  return cut === -1 ? trimmed : trimmed.slice(0, cut).trim()
+}
+
+/**
  * The declarations of an env file, the way dotenv reads them.
  *
  * An optional `export ` prefix is accepted, a quoted value keeps everything
  * inside its quotes, an unquoted value ends at the first `#`, and the
  * comments and the blank lines are ignored. The LAST declaration of a name
  * wins, like dotenv does.
+ *
+ * The names of `literal` are read literally instead: their value carries
+ * its own syntax, so the parser of dotenv does not touch it.
  */
-export function readEnvDeclarations(params: { file: string }): Record<string, string> {
+export function readEnvDeclarations(params: {
+  file: string
+  literal?: readonly string[]
+}): Record<string, string> {
   const { file } = params
+  const literal = params.literal ?? []
 
   if (!existsSync(file)) {
     return {}
@@ -89,7 +156,9 @@ export function readEnvDeclarations(params: { file: string }): Record<string, st
       continue
     }
 
-    declarations[match[1]] = stripEnvComment(match[2])
+    declarations[match[1]] = literal.includes(match[1])
+      ? literalEnvValue(match[2])
+      : stripEnvComment(match[2])
   }
 
   return declarations

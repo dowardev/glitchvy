@@ -301,7 +301,7 @@ The migrations are **not** reverted automatically: check the release notes befor
 | Variable | Meaning |
 | --- | --- |
 | `VITE_GLITCHVY_API_URL` | Base URL of the API. `/api` when the SPA and the API share the host. |
-| `VITE_GLITCHVY_CSP_CONNECT_SRC` | `connect-src` of the CSP injected in the bundle. Keep `'self'` for a same-origin deployment. |
+| `VITE_GLITCHVY_CSP_CONNECT_SRC` | `connect-src` of the CSP injected in the bundle. Keep `'self'` for a same-origin deployment. The value is a list of CSP sources: the quotes of a keyword are part of the source (`'self'` is a source, `self` is not), and the build names every source with the syntax of a CSP. |
 
 ### `scripts/deploy/deploy.conf`
 

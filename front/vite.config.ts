@@ -6,6 +6,7 @@ import { dirname, resolve } from 'node:path'
 import { defineConfig, type ViteDevServer } from 'vite'
 
 import { backendEnvMode, envModeName } from './config/envMode.ts'
+import { CSP_CONNECT_SRC_VARIABLE, contentSecurityPolicy } from './config/csp.ts'
 import { portReport, resolveDevPorts } from './config/devPorts.ts'
 import {
   envVarReport,
@@ -25,49 +26,15 @@ const backDir = resolve(repoRoot, 'back')
 
 // Content Security Policy for production builds. The admin SPA used to
 // ship without one, which made any XSS able to run inline script. The
-// policy is injected at build time (not as a static <meta> in index.html)
-// so the dev server keeps working: Vite's HMR needs inline scripts and
-// websockets, a production bundle does not.
+// policy lives in `config/csp.ts` (GitHub issue #82): the sources of
+// `connect-src` are named with the syntax of a CSP, so a declaration
+// that holds quotes keeps them in the header of the build.
 //
 // `connect-src` assumes the SPA is served from the same origin as the
 // API (the default: the Vite dev server proxies /api, and in production
 // the SPA is served by the same host). A deployment that calls the API
-// from another origin adds it here, e.g.
+// from another origin adds it there, e.g.
 // VITE_GLITCHVY_CSP_CONNECT_SRC="'self' https://errors.dowar.xyz".
-function contentSecurityPolicy(connectSrc: string) {
-  const policy = [
-    "default-src 'self'",
-    "script-src 'self'",
-    "style-src 'self' 'unsafe-inline'",
-    "img-src 'self' data: blob:",
-    "font-src 'self' data:",
-    `connect-src ${connectSrc}`,
-    "object-src 'none'",
-    "base-uri 'self'",
-    "form-action 'self'",
-    "frame-ancestors 'none'",
-  ].join('; ')
-
-  return {
-    name: 'glitchvy-csp',
-    apply: 'build' as const,
-    transformIndexHtml(html: string) {
-      return {
-        html,
-        tags: [
-          {
-            tag: 'meta',
-            attrs: {
-              'http-equiv': 'Content-Security-Policy',
-              content: policy,
-            },
-            injectTo: 'head-prepend' as const,
-          },
-        ],
-      }
-    },
-  }
-}
 
 // The publication of the dev server (GitHub issue #62).
 //
@@ -218,7 +185,7 @@ export default defineConfig(({ mode }) => {
     plugins: [
       vue(),
       contentSecurityPolicy(
-        envVarValue(frontendEnv.vars, 'VITE_GLITCHVY_CSP_CONNECT_SRC') || "'self'",
+        envVarValue(frontendEnv.vars, CSP_CONNECT_SRC_VARIABLE) || "'self'",
       ),
       devRuntimePublication({ repoRoot }),
     ],

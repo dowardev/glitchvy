@@ -2,11 +2,54 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { describe, it, expect, vi } from 'vitest'
-import type { ProxyOptions, UserConfig } from 'vite'
+import type { Plugin, ProxyOptions, UserConfig } from 'vite'
 
 import viteConfig from '../vite.config'
 
 import { captureDirectory } from './runtimeCaptures'
+
+/**
+ * The plugin of the policy of the build (GitHub issue #82).
+ *
+ * The header of the build names the sources of `connect-src` with the
+ * syntax of a CSP: a keyword without its quotes is not a source, and a
+ * browser ignores a directive that holds one.
+ */
+function findPlugin(plugins: UserConfig['plugins'], name: string): Plugin | undefined {
+  for (const candidate of plugins ?? []) {
+    if (Array.isArray(candidate)) {
+      const found = findPlugin(candidate, name)
+
+      if (found !== undefined) {
+        return found
+      }
+
+      continue
+    }
+
+    if (candidate && typeof candidate === 'object' && 'name' in candidate) {
+      if (candidate.name === name) {
+        return candidate as Plugin
+      }
+    }
+  }
+
+  return undefined
+}
+
+function policyOf(plugin: Plugin): string {
+  const hook = plugin.transformIndexHtml
+
+  if (typeof hook !== 'function') {
+    return ''
+  }
+
+  const result = (
+    hook as (html: string) => { tags?: Array<{ attrs?: Record<string, string> }> }
+  )('<html></html>')
+
+  return result.tags?.[0]?.attrs?.content ?? ''
+}
 
 /**
  * The dev server of the frontend (GitHub issue #62).
@@ -100,5 +143,32 @@ describe('the dev server of the frontend', () => {
     } finally {
       vi.unstubAllEnvs()
     }
+  })
+})
+
+/**
+ * The policy of the build of the frontend (GitHub issue #82).
+ */
+describe('the policy of the build of the frontend', () => {
+  const config = viteConfig({ command: 'build', mode: 'production' }) as UserConfig
+
+  it('injects the policy in the build', () => {
+    expect(findPlugin(config.plugins, 'glitchvy-csp')).toBeDefined()
+  })
+
+  it('names every source of the connect-src with the syntax of a CSP', () => {
+    const plugin = findPlugin(config.plugins, 'glitchvy-csp')
+    const policy = policyOf(plugin as Plugin)
+    const directive = policy.split('; ').find((part) => part.startsWith('connect-src '))
+
+    expect(directive).toBeDefined()
+
+    // A keyword without its quotes is not a source: a browser that reads
+    // one ignores the whole directive.
+    const sources = (directive ?? '').replace('connect-src ', '').split(' ')
+
+    expect(sources.length).toBeGreaterThan(0)
+    expect(sources).not.toContain('self')
+    expect(sources).not.toContain('none')
   })
 })

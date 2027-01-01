@@ -33,6 +33,7 @@ import {
   modeEnvFile,
   readEnvDeclarations,
 } from './envMode.ts'
+import { CSP_LITERAL_VARIABLES } from './csp.ts'
 import { PORT_OWNED_VARIABLES } from './portVars.ts'
 
 /**
@@ -108,7 +109,10 @@ export function resolveFrontendEnv(params: {
 }): FrontendEnv {
   const prefix = params.prefix ?? CLIENT_ENV_PREFIX
   const modeFile = modeEnvFile({ dir: params.dir, mode: params.mode })
-  const modeDeclarations = readEnvDeclarations({ file: modeFile })
+  const modeDeclarations = readEnvDeclarations({
+    file: modeFile,
+    literal: CSP_LITERAL_VARIABLES,
+  })
   const modeLabel = labelOf(modeFile, params.repoRoot)
 
   const vars: EnvVarResolution[] = []
@@ -158,7 +162,10 @@ export function resolveFrontendEnv(params: {
   const ignored: IgnoredEnvVar[] = []
 
   for (const source of ignoredEnvFiles({ dir: params.dir, mode: params.mode })) {
-    const declarations = readEnvDeclarations({ file: source.file })
+    const declarations = readEnvDeclarations({
+      file: source.file,
+      literal: CSP_LITERAL_VARIABLES,
+    })
     const sourceLabel = `${source.label} (${labelOf(source.file, params.repoRoot)})`
 
     for (const [name, value] of Object.entries(declarations)) {
