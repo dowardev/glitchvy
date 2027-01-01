@@ -19,6 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The toolchain that builds and tests the SDK is upgraded inside the ranges that `package.json` declares: `vite` 5.4.11 → 5.4.21, `vite-plugin-dts` 4.3.0 → 4.5.4, `vitest` 2.1.8 → 2.1.9, `@vitest/coverage-v8` 2.1.8 → 2.1.9, `typescript` 5.7.2 → 5.9.3 and `@types/node` 22.10.0 → 22.20.8. The published artifact does not change: the SDK declares no runtime dependency, and the advisories that remain in the tree belong to that toolchain.
 - `flush()` drains the queue without deleting first, so an event that is still being delivered survives a crash. `flushQueue()` (internal) now reports `{ sent, requeued, dropped }` instead of `{ sent, requeued }`.
 - `flushQueue()` (internal) claims the events it delivers instead of reading them without reserving them, and the read-without-reserving helper `peekAll()` (internal) is gone: the claim replaced it.
 
