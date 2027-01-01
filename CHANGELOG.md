@@ -44,6 +44,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The CSP of the build of the admin SPA named its `connect-src` sources without the quotes that the syntax of a CSP requires, so the browser ignored the directive. The sources of the list keep the quotes that the declaration holds, and a keyword that arrives without them receives them. Tracked in [issue #82](https://github.com/dowardev/glitchvy/issues/82). Detail: `front/CHANGELOG.md`.
 - A direct `ionic serve` obeyed the model of the ports: the hook `serve:before` of the project gives the Ionic CLI the port that the model resolved (the option of the command line, then the shell, then the file of the mode, then the default of Ionic), instead of the first free port from 8100 that the CLI picks by itself. Detail: `front/CHANGELOG.md`.
 - The report of the port names the option of the command line as the origin of the port when that option decides it alone, instead of the default that happens to hold the same number. Detail: `back/CHANGELOG.md` and `front/CHANGELOG.md`.
 - The demo data can no longer take over the data of an ordinary project: the demo projects carry a marker of their own, the adoption of the projects of the versions before that marker is the explicit act of the operator, and a named project that does not own the whole dataset of the demo is refused without touching its data. Detail: `back/CHANGELOG.md`.

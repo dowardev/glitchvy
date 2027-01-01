@@ -83,7 +83,7 @@ file that never decides it, and prints the value that the declaration holds.
 | `VITE_GLITCHVY_API_URL` | `/api` | API base path (proxied in dev) |
 | `FRONT_PORT` | `8100` | The port of the dev server. The default of the model decides it; declare it in `front/.env.development` to move it, and `FRONT_PORT` in the shell overrides it for one run |
 | `VITE_GLITCHVY_PROXY_TARGET` | the resolved port of the API | The target of the proxy. It follows the resolved backend port; an explicit value in the shell wins for that run, the same variable in a file is reported as ignored |
-| `VITE_GLITCHVY_CSP_CONNECT_SRC` | `'self'` | `connect-src` of the production CSP. Add the API origin when the SPA is served from another host (e.g. `'self' https://errors.dowar.xyz`) |
+| `VITE_GLITCHVY_CSP_CONNECT_SRC` | `'self'` | `connect-src` of the production CSP. The value is a list of CSP sources and the quotes of a keyword are part of the source: `'self'` is a source, `self` is not, and a browser ignores a directive that holds one. Add the API origin when the SPA is served from another host (e.g. `'self' https://errors.dowar.xyz`) |
 
 The SPA and the API must share a site: the session lives in an httpOnly cookie
 and the XSRF token in a readable cookie, both of which the browser only
