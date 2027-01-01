@@ -14,7 +14,7 @@
     "@dowardev/glitchvy": "workspace:*"
   },
   "devDependencies": {
-    "vite": "^5.4.11"
+    "vite": "^5.4.21"
   },
   "spdx": {
     "copyright": "2026 DowarDev",
