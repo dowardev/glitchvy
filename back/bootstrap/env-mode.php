@@ -12,7 +12,9 @@
 | same language about the files.
 |
 | The mode comes from the `--env` option of the console, then from an
-| exported APP_ENV, and the fallback is the mode of the development.
+| exported APP_ENV, and when nothing names it, from the type of the program
+| that runs this code: a web request reads the file of the production, a
+| command of the console reads the file of the development.
 |
 | The generic env file (back/.env) does NOT name the mode anymore
 | (GitHub issue #63): the file of the mode is the file that decides, so
@@ -92,22 +94,44 @@ if (! function_exists('glitchvy_env_mode_name')) {
     }
 
     /**
+     * The mode of the backend when nothing names it.
+     *
+     * The type of the program that runs this code is the last source that
+     * can name the mode: PHP_SAPI says whether this is a console (cli,
+     * phpdbg, cli-server) or a request of a web server. A console reads the
+     * file of the development; a request reads the file of the production.
+     *
+     * The host does not have to declare the mode: the process that serves
+     * the traffic is started by the host and not by the deploy, so it
+     * inherits neither the option of the console nor an exported APP_ENV.
+     */
+    function glitchvy_env_mode_default(?string $sapi = null): string
+    {
+        $sapi = $sapi ?? PHP_SAPI;
+
+        return in_array($sapi, ['cli', 'phpdbg', 'cli-server'], true) ? 'development' : 'production';
+    }
+
+    /**
      * The mode of the backend.
      *
-     * Only two sources name the mode: the option of the console and the
-     * environment. The generic env file does not name it anymore (issue
-     * #63): it is not a source, so it cannot decide which file is.
+     * Three sources name the mode: the option of the console, the
+     * environment, and the type of the program that runs this code. The
+     * generic env file does not name it anymore (issue #63): it is not a
+     * source, so it cannot decide which file is.
      *
      * @param  string|null  $dir  Kept for the callers: the mode does not
      *                             depend on any file anymore.
+     * @param  string|null  $sapi  The type of the program, for the callers
+     *                              that resolve the mode of another context.
      */
-    function glitchvy_env_mode(?string $dir = null): string
+    function glitchvy_env_mode(?string $dir = null, ?string $sapi = null): string
     {
         $argv = $_SERVER['argv'] ?? [];
 
         return glitchvy_env_mode_option(is_array($argv) ? $argv : [])
             ?? glitchvy_env_mode_exported()
-            ?? 'development';
+            ?? glitchvy_env_mode_default($sapi);
     }
 
     /**

@@ -81,8 +81,8 @@ ssh -p 65002 u902881280@195.179.236.189 "cd /home/u902881280/public_html/subdoma
 Every artisan command that runs on the server carries the mode of the
 production explicitly (`--env=production`): the mode names the file that the
 application reads, and a one-shot shell does not inherit the mode of the web
-process. The persistent web process takes its mode from the host itself (see
-"The persistent web process defines the mode, not the deploy" below).
+process. The persistent web process resolves its mode by itself (see
+"The persistent web process resolves the mode, not the deploy" below).
 
 `setup.sh` does all of that in one guided run, and it also creates the admin
 user and runs the health checks. Use whichever path fits.
@@ -212,17 +212,22 @@ the deploy stops with an error that names the missing file and the target.
 Create the file at the target (with `setup.sh`, or by hand) and deploy
 again.
 
-**The persistent web process defines the mode, not the deploy.** The
+**The persistent web process resolves the mode, not the deploy.** The
 artisan commands of the deploy carry `--env=production` explicitly, and
 the one-shot shells of the deploy export `APP_ENV=production` for the
 commands they run. Neither of the two reaches the persistent web
-process: the PHP-FPM pool of the host is a separate process, started by
-the host and not by the deploy. Define `APP_ENV=production` in the
-configuration of the host itself — the pool of PHP-FPM (its
-`env[APP_ENV] = production` directive) or the vhost of the site (a
-`SetEnv APP_ENV production` of the host) — so every request of the
-application reads `back/.env.production`. The repository does not carry
-that configuration: the host owns it.
+process: the pool of PHP-FPM is a separate process, started by the host
+and not by the deploy. When nothing names the mode, the code falls back
+to the type of the program that runs it: a request of a web server reads
+`back/.env.production`, a command of the console reads
+`back/.env.development`. The host does not have to configure anything
+for that, and the repository carries no host configuration.
+
+The host may still name the mode explicitly, and that wins over the
+fallback: an `APP_ENV=production` in the pool of PHP-FPM (its
+`env[APP_ENV] = production` directive) or a `SetEnv APP_ENV production`
+in the vhost of the site. Both are optional on a host where the code
+decides.
 
 ---
 

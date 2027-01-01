@@ -364,6 +364,49 @@ class ServerPortResolverTest extends TestCase
         $this->assertSame('development', glitchvy_env_mode($this->fixtureDir.'/back'));
     }
 
+    public function test_the_mode_falls_back_to_the_development_in_a_console(): void
+    {
+        $this->assertSame('development', glitchvy_env_mode($this->fixtureDir.'/back', 'cli'));
+    }
+
+    public function test_the_mode_falls_back_to_the_production_in_a_web_request(): void
+    {
+        // The process that serves the traffic is started by the host and not
+        // by the deploy, so it names no mode: the type of the program that
+        // runs it decides, and a request of a web server reads the file of
+        // the production.
+        $this->assertSame('production', glitchvy_env_mode($this->fixtureDir.'/back', 'litespeed'));
+    }
+
+    public function test_the_built_in_server_of_php_reads_the_file_of_the_development(): void
+    {
+        $this->assertSame('development', glitchvy_env_mode($this->fixtureDir.'/back', 'cli-server'));
+    }
+
+    public function test_the_environment_wins_over_the_default_of_the_web_request(): void
+    {
+        putenv('APP_ENV=staging');
+
+        $this->assertSame('staging', glitchvy_env_mode($this->fixtureDir.'/back', 'litespeed'));
+    }
+
+    public function test_the_option_of_the_command_line_wins_over_the_default_of_the_web_request(): void
+    {
+        $argv = $_SERVER['argv'] ?? null;
+
+        try {
+            $_SERVER['argv'] = ['artisan', '--env=staging', 'serve'];
+
+            $this->assertSame('staging', glitchvy_env_mode($this->fixtureDir.'/back', 'litespeed'));
+        } finally {
+            if ($argv === null) {
+                unset($_SERVER['argv']);
+            } else {
+                $_SERVER['argv'] = $argv;
+            }
+        }
+    }
+
     public function test_the_presence_of_the_file_of_another_mode_does_not_select_it(): void
     {
         // The file of the production mode does not name the mode: only the
