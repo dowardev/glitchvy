@@ -190,7 +190,9 @@ BACK_PORT=9000 FRONT_PORT=8101 pnpm dev:admin   # the proxy follows 9000
   the default decides it until a developer declares one. Each side names
   its own mode: the SPA takes the mode of Vite (`--mode`), the API takes
   the mode of artisan (`--env`) or of the environment (`APP_ENV`), and
-  `development` when nothing names one. The generic file (`.env`) and the
+  when nothing names one, the type of the program that runs it decides:
+  a console reads the file of the development, a request of a web server
+  reads the file of the production. The generic file (`.env`) and the
   local variants (`.env.local`, `.env.development.local`) never decide
   anything, on either side: a declaration they hold is reported as
   ignored when it disagrees with the source that decides, and a

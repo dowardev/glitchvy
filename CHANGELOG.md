@@ -60,6 +60,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The interpreter decides the branch of the stop script: php can only run the backend entrypoint and node (also named `nodejs` in the distributions that ship that name) can only run the frontend one, so a cross pair (node running artisan, php running vite) is not a server of this repository.
 - The stop script reads the name of the interpreter from the arguments of the process, without a fork, and it does not read the executable of every process of the machine: only the processes that already match a server pay a command to know their working directory, so `pnpm dev:stop` answers in seconds instead of minutes.
 - The documentation of the ports agrees with the code: the target of the proxy follows the resolved port of the API (an explicit `VITE_GLITCHVY_PROXY_TARGET` in the shell overrides it for one run, a declaration in a file is ignored and reported), the generic file of the backend is the fallback of the last resort, and the channel of the runtime is how the other side learns the port that a server really took.
+- The API resolves its mode by itself: a request of the web server reads the file of the production and a command of the console reads the file of the development, so a deployment no longer needs the host to declare the mode. Detail: `back/CHANGELOG.md`.
 
 ## [0.2.0] - 2026-11-08
 

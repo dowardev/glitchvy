@@ -35,8 +35,10 @@ The rules that come with them:
 - The file of the mode can decide, and **each side names its mode in its own
   way**: the SPA takes the mode of Vite (`--mode=production`, or the mode of
   the command), and the API takes the mode of artisan (`--env=production`) or
-  of the environment (`APP_ENV=production`), and `development` when nothing
-  names one. `APP_ENV` never names the mode of the SPA, and `--mode` never
+  of the environment (`APP_ENV=production`), and when nothing names one, the
+  type of the program that runs it decides: a console reads the file of the
+  development, a request of a web server reads the file of the production.
+  `APP_ENV` never names the mode of the SPA, and `--mode` never
   names the mode of the API.
 - The templates of the mode declare no port: the default decides it, so a
   fresh clone runs on 8100 and 8000 with the origin that the default names,
